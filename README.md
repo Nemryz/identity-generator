@@ -3,7 +3,7 @@
 [![CI](https://github.com/Nemryz/identity-generator/actions/workflows/ci.yml/badge.svg)](https://github.com/Nemryz/identity-generator/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-705%20passed-brightgreen.svg)](tests)
+[![Tests](https://img.shields.io/badge/tests-725%20passed-brightgreen.svg)](tests)
 
 A command-line tool that produces complete, self-consistent synthetic identities. Every field in a generated profile (name, address, phone, postcode) belongs to the same country and language, so the data reads as coherent rather than a random mix of regional formats. Profiles are saved to a local history file and can be exported as JSON or CSV, or copied to the clipboard.
 
@@ -67,6 +67,8 @@ The same thing through the package metadata, which is what you would use if you 
 Once the package is installed you get an `identity-generator` command that is equivalent to `python -X utf8 main.py`:
 
     identity-generator --locale es_ES
+
+Optional extras install the optional engine for each feature: `pip install "identity-generator[parquet]"` for Parquet export, `identity-generator[xlsx]` for XLSX sources and `identity-generator[mcp]` for the MCP server.
 
 ## Usage
 
@@ -359,7 +361,7 @@ Writes take an exclusive lock file created with O_EXCL, which the operating syst
 
 ## Testing
 
-The project ships a fully automated test suite written with pytest, whose default run collects 705 tests across 19 modules plus a separate network suite of 3 tests that only runs when you ask for it, and every number below is exactly what pytest reports when it collects the file:
+The project ships a fully automated test suite written with pytest, whose default run collects 725 tests across 20 modules plus a separate network suite of 3 tests that only runs when you ask for it, and every number below is exactly what pytest reports when it collects the file:
 
     tests/test_generator.py  101 tests   identity fields, names, passwords, locale capabilities
     tests/test_datasets.py    66 tests   address dataset schema and quality
@@ -378,7 +380,8 @@ The project ships a fully automated test suite written with pytest, whose defaul
     tests/test_schema.py      41 tests   the JSON Schema contract and its drift guards
     tests/test_paths.py       12 tests   user data dir resolution, env overrides, legacy migration
     tests/test_applog.py       3 tests   shared logger wiring and idempotency
-    tests/test_repo_integrity.py 50 tests   the repo itself: compilation, dependencies, packaging metadata, README claims
+    tests/test_repo_integrity.py 54 tests   the repo itself: compilation, dependencies, packaging metadata, README claims
+    tests/test_mcp_server.py  16 tests   the MCP server tools, schemas, history/source bridge and stdio entry point
     tests/test_source.py      43 tests   CSV and XLSX sources: reading, inspection, mapping and preset profiles
     tests/test_network.py      3 tests   real provider contracts against tempmail.lol, mail.tm and guerrillamail, excluded from the default runs (see The network suite)
 
@@ -414,6 +417,21 @@ On Linux or macOS replace %cd% with $(pwd).
 
 The --clipboard flag does not work inside a container because there is no display or clipboard mechanism available. Use --json and mount a volume instead.
 
+## MCP server
+
+The optional MCP server exposes the generator over stdio for MCP-capable clients such as OpenCode, Claude Desktop, Cursor or VS Code Copilot Chat. Install the extra and launch the console script:
+
+    pip install "identity-generator[mcp]"
+    identity-generator-mcp
+
+The same server starts with `python -m identity_generator.mcp_server` from a checkout. It needs no network and stores no state unless a tool asks for it: tools default to offline email and never touch history.json unless `record_history` is true.
+
+Available tools: describe (the same contract as --describe), list_locales, generate_identity, generate_batch, inspect_source, list_source_rows, generate_from_source, list_history and delete_history. The generation tools accept the same constraints as the CLI (locale, gender, min_age, max_age, email_offline, email_domain, seed), while the source tools wrap the CSV/XLSX reader so an agent can inspect a workbook, page its rows and build profiles from mapped columns without running a shell. list_history projects onto the 22 export fields (no email_token) and delete_history removes an entry by UUID.
+
+An example client configuration:
+
+    {"mcpServers": {"identity-generator": {"command": "identity-generator-mcp"}}}
+
 ## Source files
 
 The code lives in the `identity_generator` package and the root `main.py` is a launcher that keeps `python -X utf8 main.py` working exactly as before, so the tool runs the same way from a checkout and the same way from an installed copy, where the entry point is the `identity-generator` command.
@@ -429,6 +447,10 @@ identity_generator/__init__.py
 identity_generator/main.py
 
     Parses command-line arguments using argparse and coordinates all other modules. Handles terminal colour output via colorama so that escape codes work on Windows as well as Unix systems. The stdout encoding is set to UTF-8 at startup so that accented characters print correctly regardless of the system default. Calls setup_logging() at startup, --verbose enables DEBUG detail in the log file and on stderr.
+
+identity_generator/mcp_server.py
+
+    Optional MCP server over stdio (the identity-generator-mcp console script, installable with the mcp extra) that wraps the same functions the CLI uses as nine typed tools: describe, list_locales, generate_identity, generate_batch, inspect_source, list_source_rows, generate_from_source, list_history and delete_history. The MCP SDK is imported lazily with an install hint when missing, tools default to offline email generation and leave history.json untouched unless record_history is true, and the stdlib entry point guards main() behind __main__ so imports never start the server.
 
 identity_generator/paths.py
 
@@ -484,7 +506,7 @@ tests/
 
 requirements.txt
 
-    Runtime dependencies: faker, requests, pyperclip, colorama. requirements-dev.txt adds the test tooling (pytest, hypothesis, jsonschema, pyarrow for the parquet tests, openpyxl for the xlsx source tests) and is only needed when running the suite. Both are kept in sync with pyproject.toml by a test, so they can never drift from what the package actually declares.
+    Runtime dependencies: faker, requests, pyperclip, colorama. requirements-dev.txt adds the test tooling (pytest, hypothesis, jsonschema, pyarrow for the parquet tests, openpyxl for the xlsx source tests, mcp and anyio for the in-memory MCP server tests) and is only needed when running the suite. Both are kept in sync with pyproject.toml by a test, so they can never drift from what the package actually declares.
 
 pyproject.toml
 

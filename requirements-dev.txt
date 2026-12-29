@@ -6,4 +6,6 @@ jsonschema
 pytest-cov
 pyarrow
 openpyxl
+mcp>=2.3,<3
+anyio>=4.9
 tomli>=2.5.0; python_version < "3.11"

@@ -20,6 +20,7 @@ SOURCE_FILES = [
     "identity_generator/generator.py",
     "identity_generator/history.py",
     "identity_generator/main.py",
+    "identity_generator/mcp_server.py",
     "identity_generator/paths.py",
     "identity_generator/schema.py",
     "identity_generator/source.py",
@@ -57,6 +58,7 @@ LOCAL_MODULES = {
     "history",
     "identity_generator",
     "main",
+    "mcp_server",
     "paths",
     "schema",
     "source",
@@ -66,7 +68,7 @@ LOCAL_MODULES = {
 # runtime and declared as extras, so they belong neither in requirements.txt
 # nor in the runtime dependency failure list, and a dedicated test keeps the
 # extra that declares them honest.
-OPTIONAL_RUNTIME_IMPORTS = {"openpyxl", "pyarrow"}
+OPTIONAL_RUNTIME_IMPORTS = {"mcp", "openpyxl", "pyarrow"}
 
 
 def _all_python_files() -> list[Path]:
@@ -277,6 +279,23 @@ def test_xlsx_extra_declares_openpyxl():
     extras = _pyproject()["project"]["optional-dependencies"]
     assert "openpyxl" in extras["xlsx"]
     assert "openpyxl" in _declared("requirements-dev.txt")
+
+
+def test_mcp_extra_declares_mcp():
+    # I keep the optional mcp extra honest, so the install hint the MCP server prints when the SDK is missing points at an extra that actually exists, and the development environment installs the SDK for the in-memory tests.
+    extras = _pyproject()["project"]["optional-dependencies"]
+    assert any("mcp" in item for item in extras["mcp"])
+    assert "mcp" in _declared("requirements-dev.txt")
+
+
+def test_pyproject_ships_the_mcp_entry_point():
+    # I check the MCP console script points at a callable that exists, since a renamed module or function would break the client configuration silently.
+    import importlib
+
+    entry = _pyproject()["project"]["scripts"]["identity-generator-mcp"]
+    module_name, _, attribute = entry.partition(":")
+    module = importlib.import_module(module_name)
+    assert callable(getattr(module, attribute))
 
 
 def test_pyproject_requires_the_python_the_ci_tests():

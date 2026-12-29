@@ -59,15 +59,21 @@ dev = [
     # The XLSX source tests read real workbooks through the optional xlsx
     # engine, so the development environment installs it too.
     "openpyxl",
+    # The MCP server tests exercise the real SDK in memory, and the pin keeps
+    # Python 3.10 on the last 2.3 release while newer interpreters take 2.4.
+    "mcp>=2.3,<3",
+    "anyio>=4.9",
     # tomllib only joined the standard library in 3.11, and the suite reads
     # pyproject.toml to check the metadata against this file.
     "tomli>=2.5.0; python_version < '3.11'",
 ]
 parquet = ["pyarrow"]
 xlsx = ["openpyxl"]
+mcp = ["mcp>=2.3,<3"]
 
 [project.scripts]
 identity-generator = "identity_generator.main:main"
+identity-generator-mcp = "identity_generator.mcp_server:main"
 
 [project.urls]
 Homepage = "https://github.com/Nemryz/identity-generator"
@@ -123,3 +129,10 @@ warn_return_any = true
 warn_unused_ignores = true
 warn_redundant_casts = true
 strict_equality = true
+
+[[tool.mypy.overrides]]
+# I treat the optional MCP SDK as Any instead of following its internals,
+# because its dependency chain reaches typed packages whose stubs use syntax
+# newer than the pinned 3.10 target.
+module = ["mcp", "mcp.*"]
+follow_imports = "skip"
