@@ -3,7 +3,7 @@
 [![CI](https://github.com/Nemryz/identity-generator/actions/workflows/ci.yml/badge.svg)](https://github.com/Nemryz/identity-generator/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-625%20passed-brightgreen.svg)](tests)
+[![Tests](https://img.shields.io/badge/tests-636%20passed-brightgreen.svg)](tests)
 
 A command-line tool that produces complete, self-consistent synthetic identities. Every field in a generated profile (name, address, phone, postcode) belongs to the same country and language, so the data reads as coherent rather than a random mix of regional formats. Profiles are saved to a local history file and can be exported as JSON or CSV, or copied to the clipboard.
 
@@ -97,6 +97,14 @@ Show history of all generated identities:
 Show only the last five entries:
 
     python -X utf8 main.py --history --limit 5
+
+Print the history as JSON for scripts, projected onto the same 22 export fields (no email_token):
+
+    python -X utf8 main.py --history --json
+
+Remove one identity from history by UUID (exits with code 1 when no entry matches):
+
+    python -X utf8 main.py --delete <uuid>
 
 List every supported locale with what the generator actually produces for it:
 
@@ -328,9 +336,11 @@ Each generated identity is automatically appended to history.json in the per-use
 
 Writes take an exclusive lock file created with O_EXCL, which the operating system guarantees atomically across processes, so two parallel CLI runs cannot lose entries (verified by a two-process test). Saves are atomic too (a uniquely named temporary sibling renamed into place), so an interrupted write never leaves a truncated history and a failed save cleans up its staging file. If the file is corrupted it is backed up to history.corrupt.<timestamp>.bak and the error is logged instead of being silently destroyed. Every user-facing message, error and log line is written in English, matching the rest of the tool.
 
+--history --json prints the entries as a JSON array projected onto the same 22 export fields the other outputs carry (no email_token) while respecting --limit, and --delete <uuid> removes one entry under the same lock and atomic save, exiting with code 1 when no entry matches. The two flags are mutually exclusive.
+
 ## Testing
 
-The project ships a fully automated test suite written with pytest, whose default run collects 625 tests across 18 modules plus a separate network suite of 3 tests that only runs when you ask for it, and every number below is exactly what pytest reports when it collects the file:
+The project ships a fully automated test suite written with pytest, whose default run collects 636 tests across 18 modules plus a separate network suite of 3 tests that only runs when you ask for it, and every number below is exactly what pytest reports when it collects the file:
 
     tests/test_generator.py  101 tests   identity fields, names, passwords, locale capabilities
     tests/test_datasets.py    66 tests   address dataset schema and quality
@@ -340,8 +350,8 @@ The project ships a fully automated test suite written with pytest, whose defaul
     tests/test_documents.py   26 tests   official national IDs and passports
     tests/test_email_api.py   85 tests   provider chain, rate limits, tokens and API keys
     tests/test_email_resilience.py  8 tests   provider failures, rate limits and corrupted state
-    tests/test_history.py     30 tests   persistence, locking, concurrency
-    tests/test_main.py        61 tests   command-line flags, seeded reproducibility, table output
+    tests/test_history.py     35 tests   persistence, locking, concurrency
+    tests/test_main.py        67 tests   command-line flags, seeded reproducibility, table output
     tests/test_exporter.py    21 tests   JSON, CSV, JSONL, SQLite, schema and clipboard exports
     tests/test_export_sqlite.py  11 tests   the SQLite export itself, queried back with real SQL
     tests/test_export_parquet.py  13 tests   the Parquet export itself, read back through pyarrow
@@ -426,7 +436,7 @@ identity_generator/dataset_check.py
 
 identity_generator/history.py
 
-    Reads and writes history.json. Every generated identity is appended to the list on disk (batches via append_many, one locked write). The get_all function accepts an optional limit to return only the most recent entries. get_by_uuid finds an identity by its ID (used by --check-inbox), and find_usable_email returns the most recent inbox that can be reused (used by --reuse). If the file is missing or cannot be parsed, all read operations return an empty list. A corrupted file is backed up to history.corrupt.<timestamp>.bak and announced on stderr instead of being silently destroyed.
+    Reads and writes history.json. Every generated identity is appended to the list on disk (batches via append_many, one locked write). The get_all function accepts an optional limit to return only the most recent entries. get_by_uuid finds an identity by its ID (used by --check-inbox), find_usable_email returns the most recent inbox that can be reused (used by --reuse), and delete removes one entry by UUID under the same lock, leaving the file untouched when nothing matches (used by --delete). If the file is missing or cannot be parsed, all read operations return an empty list. A corrupted file is backed up to history.corrupt.<timestamp>.bak and announced on stderr instead of being silently destroyed.
 
 identity_generator/exporter.py
 
@@ -512,8 +522,6 @@ Add a profile picture by calling a text-to-avatar or identicon service (DiceBear
 Add a web API mode using Flask or FastAPI so that identities can be requested over HTTP. This is useful when integrating the generator into automated testing pipelines or browser automation scripts.
 
 Add a search command that filters history.json by country, date range, or name substring, which becomes useful once the history grows large.
-
-Add a delete command to remove a specific identity from history by its UUID, for cases where a generated profile should no longer be stored locally.
 
 Add support for custom locale weights so that, for example, Spanish locales are picked more often than others when no --locale flag is provided.
 

@@ -63,6 +63,20 @@ def get_by_uuid(identity_id: str) -> dict | None:
     return None
 
 
+def delete(identity_id: str) -> bool:
+    # I remove the entry carrying that UUID under the history lock, rewriting the file only when something actually matched so an unknown id leaves the previous content untouched, and I return whether an entry was removed.
+    _acquire_lock()
+    try:
+        entries = _load()
+        remaining = [entry for entry in entries if entry.get("id") != identity_id]
+        if len(remaining) == len(entries):
+            return False
+        _save(remaining)
+        return True
+    finally:
+        _release_lock()
+
+
 def find_usable_email() -> dict | None:
     # I walk the history backwards and return the {"email", "token", "provider"} triple of the newest identity that still has a real inbox, which is what --reuse builds on, or None when no entry carries a token.
     for entry in reversed(_load()):

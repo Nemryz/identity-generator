@@ -252,6 +252,43 @@ def test_find_usable_email_returns_none_without_tokens(history_file):
     assert history.find_usable_email() is None
 
 
+def test_delete_removes_only_the_matching_entry(history_file):
+    history.append_many(
+        [_identity("one"), _identity("two"), _identity("three")]
+    )
+    assert history.delete("two") is True
+    assert [entry["id"] for entry in history.get_all()] == ["one", "three"]
+    assert not history._lock_file().exists()
+    assert list(history_file.parent.glob("*.tmp*")) == []
+
+
+def test_delete_unknown_id_returns_false_without_rewriting(history_file):
+    history.append(_identity("one"))
+    before = history_file.read_bytes()
+    assert history.delete("missing") is False
+    assert history_file.read_bytes() == before
+    assert not history._lock_file().exists()
+
+
+def test_delete_on_empty_history_returns_false(history_file):
+    assert history.delete("anything") is False
+
+
+def test_delete_on_corrupt_history_backs_up_and_returns_false(history_file):
+    history_file.write_text("{broken", encoding="utf-8")
+    assert history.delete("one") is False
+    assert len(list(history_file.parent.glob("history.corrupt.*.bak"))) == 1
+
+
+def test_delete_acquires_the_lock_and_raises_when_held(history_file):
+    history.append(_identity("one"))
+    lock = history._lock_file()
+    lock.write_text("held", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="lock"):
+        history.delete("one")
+    assert history.count() == 1
+
+
 def test_corrupt_backup_failure_is_swallowed(history_file, monkeypatch):
     # I break the rename so a corrupt history that cannot be moved aside still reads as empty instead of raising from the read path.
     history_file.write_text("{broken", encoding="utf-8")

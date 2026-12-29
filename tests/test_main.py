@@ -189,6 +189,71 @@ def test_history_limit_returns_only_the_most_recent_entries(cli, tmp_path):
     assert "Total stored: 3" in result.stdout
 
 
+def test_history_json_prints_an_empty_array(cli):
+    result = cli("--history", "--json")
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == []
+
+
+def test_history_json_projects_export_fields_without_the_token(cli, tmp_path):
+    from identity_generator import exporter
+
+    entries = _history_entries()
+    entries[0]["email_token"] = "secret-token"
+    _write_history(tmp_path / "history.json", entries)
+    result = cli("--history", "--json")
+    assert result.returncode == 0
+    payload = json.loads(result.stdout)
+    assert [record["id"] for record in payload] == [
+        entry["id"] for entry in entries
+    ]
+    assert set(payload[0]) == set(exporter.EXPORT_FIELDS)
+    assert "email_token" not in payload[0]
+    assert "secret-token" not in result.stdout
+    assert payload[0]["full_name"] == "Ana López"
+    assert payload[0]["national_id"] is None
+
+
+def test_history_json_respects_the_limit(cli, tmp_path):
+    entries = [
+        {"id": "1", "full_name": "First", "country": "Espana", "email": "a@x.com"},
+        {"id": "2", "full_name": "Second", "country": "Espana", "email": "b@x.com"},
+        {"id": "3", "full_name": "Third", "country": "Espana", "email": "c@x.com"},
+    ]
+    _write_history(tmp_path / "history.json", entries)
+    result = cli("--history", "--limit", "1", "--json")
+    assert result.returncode == 0
+    payload = json.loads(result.stdout)
+    assert len(payload) == 1
+    assert payload[0]["id"] == "3"
+
+
+def test_delete_flag_removes_the_entry(cli, tmp_path):
+    entries = _history_entries()
+    _write_history(tmp_path / "history.json", entries)
+    result = cli("--delete", entries[0]["id"])
+    assert result.returncode == 0
+    assert f"Deleted identity {entries[0]['id']}." in result.stdout
+    remaining = json.loads((tmp_path / "history.json").read_text(encoding="utf-8"))
+    assert [entry["id"] for entry in remaining] == [entries[1]["id"]]
+
+
+def test_delete_flag_unknown_uuid_exits_one(cli, tmp_path):
+    entries = _history_entries()
+    _write_history(tmp_path / "history.json", entries)
+    result = cli("--delete", "no-such-uuid")
+    assert result.returncode == 1
+    assert "No identity found with UUID no-such-uuid." in result.stdout
+    remaining = json.loads((tmp_path / "history.json").read_text(encoding="utf-8"))
+    assert len(remaining) == 2
+
+
+def test_history_and_delete_are_mutually_exclusive(cli):
+    result = cli("--history", "--delete", "some-uuid")
+    assert result.returncode == 2
+    assert "--history and --delete are mutually exclusive" in result.stderr
+
+
 def _write_history(history_file: Path, entries: list[dict]) -> None:
     history_file.write_text(
         json.dumps(entries, ensure_ascii=False), encoding="utf-8"

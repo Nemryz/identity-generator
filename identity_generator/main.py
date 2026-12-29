@@ -235,7 +235,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--json",
         action="store_true",
         dest="export_json",
-        help="Export the identity to a JSON file in the project directory.",
+        help=(
+            "Export the identity to a JSON file in the project directory. "
+            "Combined with --history, print the history as a JSON array of "
+            "exportable fields instead of a table."
+        ),
     )
     parser.add_argument(
         "--csv",
@@ -289,7 +293,19 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--history",
         action="store_true",
-        help="Display the history of previously generated identities.",
+        help=(
+            "Display the history of previously generated identities. "
+            "Combined with --json it prints a JSON array instead."
+        ),
+    )
+    parser.add_argument(
+        "--delete",
+        metavar="UUID",
+        default=None,
+        help=(
+            "Remove the identity with the given UUID from history.json and "
+            "exit with code 1 when no entry matches."
+        ),
     )
     parser.add_argument(
         "--no-history",
@@ -488,6 +504,9 @@ def main() -> None:
             "--max-age must be at least --min-age, and both must be non-negative"
         )
 
+    if args.history and args.delete:
+        parser.error("--history and --delete are mutually exclusive")
+
     if args.list_locales:
         print(Fore.GREEN + Style.BRIGHT + "\n  Supported locales:\n")
         _print_locale_table()
@@ -515,8 +534,29 @@ def main() -> None:
         sys.exit(0)
 
     if args.history:
-        print_history(hist.get_all(limit=args.limit))
+        entries = hist.get_all(limit=args.limit)
+        if args.export_json:
+            records = [
+                {
+                    field: entry.get(field)
+                    for field in exporter.EXPORT_FIELDS
+                }
+                for entry in entries
+            ]
+            print(json.dumps(records, ensure_ascii=False, indent=2))
+        else:
+            print_history(entries)
         sys.exit(0)
+
+    if args.delete:
+        if hist.delete(args.delete):
+            print(Fore.GREEN + f"\n  Deleted identity {args.delete}.\n")
+            sys.exit(0)
+        print(
+            Fore.YELLOW
+            + f"\n  No identity found with UUID {args.delete}.\n"
+        )
+        sys.exit(1)
 
     if args.email_usage:
         print(_LABEL + "\n  Email provider usage:\n")
