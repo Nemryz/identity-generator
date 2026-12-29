@@ -184,6 +184,29 @@ def test_batch_count_writes_history_and_csv(tmp_path):
     csv_path.unlink()
 
 
+def test_no_history_flag_skips_history_but_still_exports(tmp_path, monkeypatch):
+    # I skip the history write while still asking for the CSV export, so a seeding batch lands in the file and the history stays untouched.
+    monkeypatch.chdir(tmp_path)
+    history_file = tmp_path / "h.json"
+    result = _run(
+        history_file,
+        "--count",
+        "2",
+        "--email-offline",
+        "--locale",
+        "en_US",
+        "--no-history",
+        "--csv",
+    )
+    assert result.returncode == 0
+    assert not history_file.exists()
+    csv_path = tmp_path / "identities.csv"
+    assert csv_path.exists()
+    with csv_path.open(encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == 2
+
+
 def test_batch_count_one_prints_full_profile(tmp_path):
     history_file = tmp_path / "history.json"
     result = _run(

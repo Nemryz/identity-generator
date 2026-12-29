@@ -290,6 +290,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Display the history of previously generated identities.",
     )
     parser.add_argument(
+        "--no-history",
+        action="store_true",
+        dest="no_history",
+        help=(
+            "Do not append the generated identities to history.json, so "
+            "batch seeding and throwaway profiles never grow the history file."
+        ),
+    )
+    parser.add_argument(
         "--limit",
         type=int,
         metavar="N",
@@ -534,7 +543,8 @@ def main() -> None:
             print(_DIM + f"  [throttle] waiting {args.delay}s...")
             time.sleep(args.delay)
 
-    hist.append_many(identities)
+    if not args.no_history:
+        hist.append_many(identities)
     if count > 1:
         print(Fore.GREEN + f"\n  Batch complete: {count} identities")
 
