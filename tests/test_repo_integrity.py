@@ -329,6 +329,46 @@ def _collected_tests(extra_args: list[str]) -> tuple[dict[str, int], int]:
     return rows, int(match.group(1))
 
 
+def test_readme_cli_examples_only_use_flags_the_parser_defines():
+    # I check every flag in a README command line belongs to the CLI parser, so renaming an option in main.py cannot leave a documented example broken.
+    from identity_generator.main import _build_parser
+
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    parser_flags = {
+        flag
+        for action in _build_parser()._actions
+        for flag in action.option_strings
+    }
+    documented = set()
+    for line in readme.splitlines():
+        for marker in ("main.py", "identity-generator "):
+            index = line.find(marker)
+            if index != -1:
+                tail = line[index + len(marker):]
+                documented |= set(re.findall(r"--[a-z][a-z0-9-]*", tail))
+    assert documented, "the README lost its CLI examples"
+    assert documented <= parser_flags, documented - parser_flags
+
+
+def test_describe_payload_matches_the_live_cli_contract():
+    # I compare the machine-readable description against the live parser, exporter and schema, so --describe cannot drift from what the CLI accepts or what the exports carry.
+    from identity_generator import describe, exporter
+    from identity_generator.main import _build_parser
+    from identity_generator.schema import IDENTITY_SCHEMA
+
+    parser = _build_parser()
+    payload = describe.build_description(parser)
+    parser_flags = sorted(
+        flag for action in parser._actions for flag in action.option_strings
+    )
+    described_flags = sorted(
+        flag for option in payload["options"] for flag in option["flags"]
+    )
+    assert described_flags == parser_flags
+    assert payload["schema"] == IDENTITY_SCHEMA
+    assert payload["export_fields"] == list(exporter.EXPORT_FIELDS)
+
+
 def test_the_readme_testing_counts_match_the_suite():
     # I check every count the README testing section claims against a fresh pytest collection, because a table that drifts from the suite is propaganda and not documentation.
     default_rows, default_selected = _collected_tests([])

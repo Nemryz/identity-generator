@@ -1,9 +1,11 @@
 # Tests for the age calculation in generator.py, covering the exact-age fix where the age must not be overstated when the birthday of the current year has not happened yet.
 
+import json
 from datetime import date
 
 import pytest
 
+from identity_generator import generator
 from identity_generator.generator import (
     _NATIONAL_ID_LABELS,
     _NATIONAL_ID_PROVIDERS,
@@ -17,7 +19,10 @@ from identity_generator.generator import (
     _build_password,
     _build_username,
     _calculate_age,
+    _get_first_name,
+    _national_id,
     _nickname_suffixes,
+    _safe,
     generate_identity,
     get_supported_locales,
     is_supported_locale,
@@ -250,6 +255,68 @@ def test_generate_identity_rejects_invalid_age_range(monkeypatch):
         generate_identity(locale="en_US", min_age=40, max_age=30)
     with pytest.raises(ValueError, match="Invalid age range"):
         generate_identity(locale="en_US", min_age=-1, max_age=30)
+
+
+def test_load_address_dataset_returns_none_when_missing_or_empty(
+    tmp_path, monkeypatch
+):
+    # I clear the cache around a temporary datasets directory so a missing file and a file with no cities both read as no dataset, which is what sends the generator to the Faker fallback.
+    generator._load_address_dataset.cache_clear()
+    monkeypatch.setattr(generator, "DATASETS_DIR", tmp_path)
+    try:
+        assert generator._load_address_dataset("es_ES") is None
+        (tmp_path / "es_ES.json").write_text(
+            json.dumps({"cities": [], "streets": ["Calle Mayor"]}),
+            encoding="utf-8",
+        )
+        generator._load_address_dataset.cache_clear()
+        assert generator._load_address_dataset("es_ES") is None
+    finally:
+        generator._load_address_dataset.cache_clear()
+
+
+def test_generate_identity_falls_back_to_faker_without_dataset(monkeypatch):
+    monkeypatch.setattr("identity_generator.generator.get_temp_email", _fake_email)
+    monkeypatch.setattr(
+        "identity_generator.generator._load_address_dataset", lambda locale: None
+    )
+    identity = generate_identity(locale="en_US")
+    assert identity["address"]
+    assert identity["city"]
+    assert identity["postcode"]
+
+
+def test_national_id_returns_none_when_provider_raises():
+    class _Broken:
+        def nif(self):
+            raise RuntimeError("provider exploded")
+
+    assert _national_id("es_ES", _Broken(), date(1994, 3, 17)) is None
+    assert _national_id("ja_JP", _Broken(), date(1994, 3, 17)) is None
+
+
+def test_get_first_name_falls_back_when_gendered_method_is_missing():
+    class _NoGendered:
+        def first_name(self):
+            return "Ana"
+
+    assert _get_first_name(_NoGendered(), "male") == "Ana"
+    assert _get_first_name(_NoGendered(), "female") == "Ana"
+
+
+def test_safe_uses_fallback_and_gives_up_with_na():
+    def _boom():
+        raise RuntimeError("primary failed")
+
+    def _fallback():
+        return "Fallback Name\nsecond line"
+
+    def _broken_fallback():
+        raise RuntimeError("fallback failed")
+
+    assert _safe(_boom, _fallback) == "Fallback Name"
+    assert _safe(_boom, _broken_fallback) == "N/A"
+    assert _safe(_boom) == "N/A"
 
 # --- locale_capabilities: what --list-locales shows (A4) ----------------------------
 

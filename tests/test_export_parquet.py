@@ -155,3 +155,12 @@ def test_parquet_export_survives_a_leftover_temp_file(out_dir):
     (out_dir / "identities.parquet.tmp-stale").write_bytes(b"garbage")
     path = exporter.to_parquet_file([_identity(1)])
     assert pq.read_table(path).num_rows == 1
+
+
+def test_pyarrow_available_is_false_when_the_probe_fails(monkeypatch):
+    # I make the import machinery itself blow up and expect the probe to report unavailable instead of propagating, because the CLI preflight must stay a controlled check.
+    def _boom(_name):
+        raise ImportError("broken finder")
+
+    monkeypatch.setattr(exporter.importlib.util, "find_spec", _boom)
+    assert exporter.pyarrow_available() is False

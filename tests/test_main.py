@@ -87,6 +87,12 @@ def test_unknown_locale_fails_with_friendly_error(tmp_path):
     assert "--list-locales" in result.stderr
 
 
+def test_unknown_locale_in_process_reports_the_parser_error(cli):
+    result = cli("--locale", "xx_XX")
+    assert result.returncode == 2
+    assert "unknown locale" in result.stderr
+
+
 def test_list_locales_exits_cleanly(cli):
     result = cli("--list-locales")
     assert result.returncode == 0
@@ -127,6 +133,60 @@ def test_email_usage_flag_shows_counters(cli):
     assert "mailtm" in result.stdout
     assert "tempmail" in result.stdout
     assert "offline" in result.stdout
+
+
+# --- --history and --limit -----------------------------------------------------------
+
+
+def _history_entries() -> list[dict]:
+    return [
+        {
+            "id": "11111111-2222-3333-4444-555555555555",
+            "full_name": "Ana López",
+            "country": "Espana",
+            "email": "ana@example.com",
+            "created_at": "2026-01-02T03:04:05+00:00",
+        },
+        {
+            "id": "22222222-3333-4444-5555-666666666666",
+            "full_name": "Bruno Pérez",
+            "country": "Mexico",
+            "email": "bruno@example.com",
+            "created_at": "2026-02-03T04:05:06+00:00",
+        },
+    ]
+
+
+def test_history_flag_prints_the_table_and_total(cli, tmp_path):
+    _write_history(tmp_path / "history.json", _history_entries())
+    result = cli("--history")
+    assert result.returncode == 0
+    assert "Full name" in result.stdout
+    assert "Ana López" in result.stdout
+    assert "Bruno Pérez" in result.stdout
+    assert "2026-02-03" in result.stdout
+    assert "Total stored: 2" in result.stdout
+
+
+def test_history_flag_reports_empty_history(cli):
+    result = cli("--history")
+    assert result.returncode == 0
+    assert "No identities in history yet." in result.stdout
+
+
+def test_history_limit_returns_only_the_most_recent_entries(cli, tmp_path):
+    entries = [
+        {"id": "1", "full_name": "First", "country": "Espana", "email": "a@x.com"},
+        {"id": "2", "full_name": "Second", "country": "Espana", "email": "b@x.com"},
+        {"id": "3", "full_name": "Third", "country": "Espana", "email": "c@x.com"},
+    ]
+    _write_history(tmp_path / "history.json", entries)
+    result = cli("--history", "--limit", "1")
+    assert result.returncode == 0
+    assert "Third" in result.stdout
+    assert "First" not in result.stdout
+    assert "Second" not in result.stdout
+    assert "Total stored: 3" in result.stdout
 
 
 def _write_history(history_file: Path, entries: list[dict]) -> None:
@@ -190,6 +250,31 @@ def test_check_inbox_empty_history_reports_none(cli, tmp_path):
     result = cli("--check-inbox")
     assert result.returncode == 0
     assert "No identities in history" in result.stdout
+
+
+def test_check_inbox_without_messages_reports_empty_inbox(cli, tmp_path, monkeypatch):
+    from identity_generator import email_api
+
+    _write_history(tmp_path / "history.json", [_usable_identity()])
+    monkeypatch.setattr(email_api, "check_inbox", lambda identity, limit=10: [])
+    result = cli("--check-inbox")
+    assert result.returncode == 0
+    assert "No messages received yet" in result.stdout
+
+
+def test_check_inbox_explains_offline_identity(cli, tmp_path):
+    offline = {
+        "id": "33333333-2222-3333-4444-555555555555",
+        "full_name": "Off Line",
+        "locale": "en_US",
+        "email": "off.line@mailinator.com",
+        "email_token": None,
+        "email_provider": "offline",
+    }
+    _write_history(tmp_path / "history.json", [offline])
+    result = cli("--check-inbox")
+    assert result.returncode == 0
+    assert "no usable inbox" in result.stdout
 
 
 def test_reuse_flag_copies_previous_inbox(cli, tmp_path):
@@ -630,6 +715,109 @@ def test_check_datasets_lists_locales_without_a_dataset(
     result = cli("--check-datasets")
     assert "Faker fallback" in result.stdout
     assert "de_DE" in result.stdout
+
+
+def test_check_datasets_reports_failing_validators(cli, tmp_path, monkeypatch):
+    # I feed the command a parseable dataset that breaks the volume rules, so the report renders the cross mark and the failure count instead of an all-valid row.
+    from identity_generator import main as main_module
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "es_ES.json").write_text(
+        json.dumps(
+            {
+                "cities": [],
+                "streets": [],
+                "sources": {"geonames": "credits", "osm": "credits"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(main_module, "DATASETS_DIR", data_dir)
+    result = cli("--check-datasets")
+    assert result.returncode == 1
+    assert "✗" in result.stdout
+    assert "validation failure" in result.stdout
+
+
+def test_check_datasets_without_datasets_directory_fails(cli, tmp_path, monkeypatch):
+    from identity_generator import main as main_module
+
+    monkeypatch.setattr(main_module, "DATASETS_DIR", tmp_path / "missing")
+    result = cli("--check-datasets")
+    assert result.returncode == 1
+    assert "No datasets found" in result.stdout
+
+
+def test_json_flag_exports_one_file_per_identity(cli, tmp_path):
+    result = cli(
+        "--count",
+        "2",
+        "--email-offline",
+        "--locale",
+        "en_US",
+        "--json",
+    )
+    assert result.returncode == 0
+    assert result.stdout.count("Exported to:") == 2
+    files = sorted(tmp_path.glob("*_identity.json"))
+    assert len(files) == 2
+    payload = json.loads(files[0].read_text(encoding="utf-8"))
+    assert payload["locale"] == "en_US"
+
+
+def test_jsonl_flag_exports_the_batch(cli, tmp_path):
+    result = cli(
+        "--count",
+        "2",
+        "--email-offline",
+        "--locale",
+        "en_US",
+        "--jsonl",
+    )
+    assert result.returncode == 0
+    assert "JSONL written to:" in result.stdout
+    lines = (tmp_path / "identities.jsonl").read_text(
+        encoding="utf-8"
+    ).splitlines()
+    assert len(lines) == 2
+    records = [json.loads(line) for line in lines]
+    assert all(record["locale"] == "en_US" for record in records)
+    assert "email_token" not in records[0]
+
+
+def test_schema_json_flag_writes_the_schema_file(cli, tmp_path):
+    result = cli("--schema", "--json")
+    assert result.returncode == 0
+    payload = json.loads(result.stdout)
+    assert "Schema written to:" in result.stderr
+    written = tmp_path / "identity.schema.json"
+    assert written.exists()
+    assert json.loads(written.read_text(encoding="utf-8")) == payload
+
+
+def test_clipboard_flag_copies_the_generated_profile(cli, monkeypatch):
+    from identity_generator import exporter
+
+    copied = []
+    monkeypatch.setattr(exporter, "to_clipboard", copied.append)
+    result = cli("--clipboard", "--email-offline", "--locale", "en_US")
+    assert result.returncode == 0
+    assert "Profile copied to clipboard." in result.stdout
+    assert len(copied) == 1
+    assert copied[0]["locale"] == "en_US"
+
+
+def test_clipboard_failure_reports_without_failing_the_run(cli, monkeypatch):
+    from identity_generator import exporter
+
+    def _boom(_identity):
+        raise RuntimeError("no clipboard available")
+
+    monkeypatch.setattr(exporter, "to_clipboard", _boom)
+    result = cli("--clipboard", "--email-offline", "--locale", "en_US")
+    assert result.returncode == 0
+    assert "Clipboard unavailable: no clipboard available" in result.stdout
 
 
 def test_sqlite_export_writes_a_queryable_database_in_the_working_directory(

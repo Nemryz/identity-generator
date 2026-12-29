@@ -175,3 +175,20 @@ def test_sqlite_export_survives_a_leftover_temp_database_from_a_crashed_run(
 def test_sqlite_export_handles_an_empty_batch(out_dir):
     path = exporter.to_sqlite_file([])
     assert _rows(path) == []
+
+
+def test_sqlite_export_replace_failure_cleans_temp_and_keeps_previous(
+    out_dir, monkeypatch
+):
+    # I break the final rename after a first successful export, so the previous database must survive, the staging file must be removed and the error must propagate.
+    path = exporter.to_sqlite_file([_identity(1)])
+    before = path.read_bytes()
+
+    def _broken_replace(_src, _dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", _broken_replace)
+    with pytest.raises(OSError):
+        exporter.to_sqlite_file([_identity(2)])
+    assert path.read_bytes() == before
+    assert list(out_dir.glob("identities.db.tmp*")) == []

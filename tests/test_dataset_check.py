@@ -71,6 +71,32 @@ def test_missing_attribution_fails_schema():
     assert "osm" in result.message
 
 
+def test_non_object_sources_fails_schema():
+    data = _valid_dataset()
+    data["sources"] = ["geonames", "osm"]
+    result = _by_validator(data)["schema"]
+    assert not result.passed
+    assert "sources is not an object" in result.message
+
+
+def test_non_object_city_fails_cities_and_population_order():
+    data = _valid_dataset()
+    data["cities"][3] = "not a city"
+    results = _by_validator(data)
+    assert not results["cities"].passed
+    assert "is not an object" in results["cities"].message
+    assert not results["population_order"].passed
+    assert "is not an object" in results["population_order"].message
+
+
+def test_non_string_street_fails_streets():
+    data = _valid_dataset()
+    data["streets"][0] = 123
+    result = _by_validator(data)["streets"]
+    assert not result.passed
+    assert "street #0 is empty" in result.message
+
+
 def test_dataset_not_an_object_fails_every_validator():
     for broken in ([], "text", None):
         results = check_dataset(broken, LOCALE)

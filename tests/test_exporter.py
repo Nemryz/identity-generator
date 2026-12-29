@@ -226,3 +226,30 @@ def test_export_fields_match_the_schema_minus_credentials():
     assert sorted(EXPORT_FIELDS) == sorted(expected)
     assert len(EXPORT_FIELDS) == len(set(EXPORT_FIELDS))
     assert exporter._CREDENTIAL_FIELDS == {"email_token"}
+
+
+def test_to_clipboard_copies_the_formatted_profile(monkeypatch):
+    # I stub pyperclip.copy and assert the identity reaches the clipboard as the formatted plain-text block, never as the raw dict.
+    copied = []
+    monkeypatch.setattr(exporter.pyperclip, "copy", copied.append)
+    exporter.to_clipboard(_full_identity())
+    assert len(copied) == 1
+    assert "GENERATED IDENTITY" in copied[0]
+    assert "Marta Nunez" in copied[0]
+    assert "nV!862XVVuMpmvCo" in copied[0]
+
+
+def test_format_profile_renders_every_section_and_blank_optionals():
+    # I pin the fixed-width block layout and its behaviour with null optional documents, which render as empty values and not as the word None.
+    identity = _full_identity(national_id=None, passport_number=None)
+    block = exporter._format_profile(identity)
+    lines = block.splitlines()
+    assert lines[0] == "=" * 48
+    assert lines[-1] == "=" * 48
+    assert "GENERATED IDENTITY" in block
+    assert "Espana" in block
+    assert "National ID    : " in block
+    assert "None" not in block
+    assert "Date of birth  : 1994-03-17 (32 yrs)" in block
+    assert "Password       : nV!862XVVuMpmvCo" in block
+    assert "ID             : aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" in block

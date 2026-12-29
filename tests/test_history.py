@@ -245,3 +245,71 @@ def test_output_dir_is_the_working_directory(tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
     assert paths.output_dir() == Path.cwd()
+
+
+def test_find_usable_email_returns_none_without_tokens(history_file):
+    history.append({"id": "no-inbox"})
+    assert history.find_usable_email() is None
+
+
+def test_corrupt_backup_failure_is_swallowed(history_file, monkeypatch):
+    # I break the rename so a corrupt history that cannot be moved aside still reads as empty instead of raising from the read path.
+    history_file.write_text("{broken", encoding="utf-8")
+
+    def _boom(_src, _dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    assert history.get_all() == []
+    assert history_file.exists()
+
+
+def test_release_lock_without_lock_file_is_harmless(history_file):
+    history._release_lock()
+
+
+def test_stale_lock_probe_handles_missing_lock(tmp_path):
+    assert history._is_stale_lock(tmp_path / "missing.lock") is False
+
+
+def test_acquire_lock_exhausts_retries_when_stale_unlink_fails(
+    history_file, monkeypatch
+):
+    lock = history._lock_file()
+    lock.write_text("held", encoding="utf-8")
+    monkeypatch.setattr(history, "_is_stale_lock", lambda _lock: True)
+
+    def _boom(self, *_args, **_kwargs):
+        raise OSError("busy")
+
+    monkeypatch.setattr(Path, "unlink", _boom)
+    with pytest.raises(RuntimeError, match="Could not acquire history lock"):
+        history.append(_identity("one"))
+
+
+def test_restrict_permissions_ignores_posix_chmod_failure(
+    history_file, monkeypatch
+):
+    history.append(_identity("one"))
+
+    def _boom(*_args, **_kwargs):
+        raise OSError("denied")
+
+    monkeypatch.setattr(history.os, "name", "posix")
+    monkeypatch.setattr(history.os, "chmod", _boom)
+    history._restrict_permissions(history_file)
+
+
+def test_restrict_permissions_ignores_windows_icacls_failure(
+    history_file, monkeypatch
+):
+    history.append(_identity("one"))
+    monkeypatch.setattr(history.os, "name", "nt")
+    monkeypatch.setenv("USERNAME", "tester")
+    monkeypatch.setenv("USERDOMAIN", "EXAMPLE")
+
+    def _boom(*_args, **_kwargs):
+        raise OSError("icacls missing")
+
+    monkeypatch.setattr(subprocess, "run", _boom)
+    history._restrict_permissions(history_file)

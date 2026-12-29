@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -741,3 +742,209 @@ def test_guerrilla_limit_never_blocks(usage_file):
     for _ in range(30):
         _record_usage("guerrilla")
     assert _can_use("guerrilla")
+
+
+def test_forced_custom_provider_uses_configured_domains(
+    tmp_path, monkeypatch, usage_file
+):
+    _with_custom_domains(
+        tmp_path, monkeypatch, '{"domains": ["mail.midominio.com"]}'
+    )
+    _no_network(monkeypatch)
+    result = get_temp_email("Carlos", "Garcia", provider="custom")
+    assert result["provider"] == "custom"
+    assert result["token"] is None
+    assert result["email"].endswith("@mail.midominio.com")
+
+
+def test_forced_provider_at_limit_falls_back_to_offline(
+    usage_file, monkeypatch, caplog
+):
+    caplog.set_level("WARNING")
+    monkeypatch.setattr(email_api, "_can_use", lambda provider: False)
+    monkeypatch.setattr(email_api, "_record_usage", lambda provider: None)
+    result = get_temp_email("Carlos", "Garcia", provider="tempmail")
+    assert result["provider"] == "offline"
+    assert result["token"] is None
+    assert "at the limit" in caplog.text
+
+
+def test_usage_summary_lists_read_counters(usage_file):
+    _record_usage("read_tempmail")
+    summary = usage_summary()
+    assert "read_tempmail" in summary
+    assert "reads" in summary
+
+
+def test_keys_file_non_dict_is_backed_up(keys_file, caplog):
+    keys_file.write_text("[1, 2, 3]", encoding="utf-8")
+    assert email_api.load_api_keys() == {}
+    assert len(list(keys_file.parent.glob("email_keys.corrupt.*.bak"))) == 1
+    assert "backed up" in caplog.text
+
+
+def test_save_keys_failure_cleans_temp_and_preserves_previous(keys_file, monkeypatch):
+    email_api.set_api_key("tempmail", "tm.1.a")
+    before = keys_file.read_bytes()
+    real_replace = os.replace
+    calls = {"n": 0}
+
+    def _flaky_replace(src, dst):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("disk full")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", _flaky_replace)
+    with pytest.raises(OSError):
+        email_api.set_api_key("tempmail", "tm.2.b")
+    assert keys_file.read_bytes() == before
+    assert list(keys_file.parent.glob("email_keys.json.tmp*")) == []
+
+
+def test_corrupt_keys_backup_failure_is_swallowed(keys_file, monkeypatch):
+    keys_file.write_text("{broken", encoding="utf-8")
+
+    def _boom(_src, _dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    assert email_api.load_api_keys() == {}
+    assert keys_file.exists()
+
+
+def test_restrict_permissions_ignores_posix_chmod_failure(tmp_path, monkeypatch):
+    target = tmp_path / "keys.json"
+    target.write_text("{}", encoding="utf-8")
+
+    def _boom(*_args, **_kwargs):
+        raise OSError("denied")
+
+    monkeypatch.setattr(email_api.os, "name", "posix")
+    monkeypatch.setattr(email_api.os, "chmod", _boom)
+    email_api._restrict_permissions(target)
+
+
+def test_restrict_permissions_ignores_windows_icacls_failure(tmp_path, monkeypatch):
+    target = tmp_path / "keys.json"
+    target.write_text("{}", encoding="utf-8")
+
+    def _boom(*_args, **_kwargs):
+        raise OSError("icacls missing")
+
+    monkeypatch.setattr(email_api.os, "name", "nt")
+    monkeypatch.setenv("USERNAME", "tester")
+    monkeypatch.setenv("USERDOMAIN", "EXAMPLE")
+    monkeypatch.setattr(subprocess, "run", _boom)
+    email_api._restrict_permissions(target)
+
+
+def test_mailtm_email_stops_on_non_422_account_error(monkeypatch):
+    class _Domains:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"hydra:member": [{"domain": "mail.tm"}]}
+
+    class _AccountError:
+        status_code = 500
+
+        def json(self):
+            return {}
+
+    monkeypatch.setattr(email_api.requests, "get", lambda *a, **k: _Domains())
+    monkeypatch.setattr(email_api.requests, "post", lambda *a, **k: _AccountError())
+    assert email_api._mailtm_email("local") is None
+
+
+def test_mailtm_token_rejects_non_string_token(monkeypatch):
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return {"token": 123}
+
+    monkeypatch.setattr(email_api.requests, "post", lambda *a, **k: _Resp())
+    assert email_api._mailtm_token("a@b.com", "pw") is None
+
+
+def test_mailtm_token_retries_on_request_exception(monkeypatch):
+    calls = {"n": 0}
+
+    def _post(*_args, **_kwargs):
+        calls["n"] += 1
+        raise email_api.requests.ConnectionError("down")
+
+    monkeypatch.setattr(email_api.requests, "post", _post)
+    monkeypatch.setattr(email_api.time, "sleep", lambda s: None)
+    assert email_api._mailtm_token("a@b.com", "pw") is None
+    assert calls["n"] == 3
+
+
+def test_warn_provider_reports_near_limit(usage_file, caplog):
+    caplog.set_level("WARNING")
+    for _ in range(12):
+        _record_usage("tempmail")
+    email_api._warn_provider("tempmail", "mail.tm")
+    assert "near the limit" in caplog.text
+
+
+def test_usage_record_gives_up_and_returns_when_lock_is_held(
+    usage_file, monkeypatch
+):
+    lock = usage_file.with_name(usage_file.name + ".lock")
+    lock.write_text("held", encoding="utf-8")
+    monkeypatch.setattr(email_api.time, "sleep", lambda s: None)
+    _record_usage("offline")
+    assert _usage_count("offline") == 0
+    assert lock.exists()
+
+
+def test_usage_record_retries_when_stale_lock_unlink_fails(
+    usage_file, monkeypatch
+):
+    lock = usage_file.with_name(usage_file.name + ".lock")
+    lock.write_text("stale", encoding="utf-8")
+    monkeypatch.setattr(email_api, "_is_stale_lock", lambda _lock: True)
+
+    def _boom(self, *_args, **_kwargs):
+        raise OSError("busy")
+
+    monkeypatch.setattr(Path, "unlink", _boom)
+    _record_usage("offline")
+    assert _usage_count("offline") == 0
+
+
+def test_usage_record_failure_cleans_temp_and_raises(usage_file, monkeypatch):
+    def _boom(_src, _dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    with pytest.raises(OSError):
+        _record_usage("offline")
+    assert list(usage_file.parent.glob("email_usage.json.tmp*")) == []
+
+
+def test_usage_record_ignores_lock_cleanup_failure(usage_file, monkeypatch):
+    def _boom(self, *_args, **_kwargs):
+        raise OSError("busy")
+
+    monkeypatch.setattr(Path, "unlink", _boom)
+    _record_usage("offline")
+    assert _usage_count("offline") == 1
+
+
+def test_corrupt_usage_backup_failure_is_swallowed(usage_file, monkeypatch):
+    usage_file.write_text("{broken", encoding="utf-8")
+
+    def _boom(_src, _dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    assert _usage_count("offline") == 0
+    assert usage_file.exists()
+
+
+def test_usage_stale_lock_probe_handles_missing_lock(tmp_path):
+    assert email_api._is_stale_lock(tmp_path / "missing.lock") is False

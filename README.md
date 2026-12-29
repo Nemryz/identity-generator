@@ -3,7 +3,7 @@
 [![CI](https://github.com/Nemryz/identity-generator/actions/workflows/ci.yml/badge.svg)](https://github.com/Nemryz/identity-generator/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-567%20passed-brightgreen.svg)](tests)
+[![Tests](https://img.shields.io/badge/tests-625%20passed-brightgreen.svg)](tests)
 
 A command-line tool that produces complete, self-consistent synthetic identities. Every field in a generated profile (name, address, phone, postcode) belongs to the same country and language, so the data reads as coherent rather than a random mix of regional formats. Profiles are saved to a local history file and can be exported as JSON or CSV, or copied to the clipboard.
 
@@ -330,26 +330,26 @@ Writes take an exclusive lock file created with O_EXCL, which the operating syst
 
 ## Testing
 
-The project ships a fully automated test suite written with pytest, whose default run collects 567 tests across 18 modules plus a separate network suite of 3 tests that only runs when you ask for it, and every number below is exactly what pytest reports when it collects the file:
+The project ships a fully automated test suite written with pytest, whose default run collects 625 tests across 18 modules plus a separate network suite of 3 tests that only runs when you ask for it, and every number below is exactly what pytest reports when it collects the file:
 
-    tests/test_generator.py   96 tests   identity fields, names, passwords, locale capabilities
+    tests/test_generator.py  101 tests   identity fields, names, passwords, locale capabilities
     tests/test_datasets.py    66 tests   address dataset schema and quality
-    tests/test_dataset_check.py  22 tests   the dataset validators themselves, broken synthetic datasets and structured results
+    tests/test_dataset_check.py  25 tests   the dataset validators themselves, broken synthetic datasets and structured results
     tests/test_build_datasets.py  26 tests   the dataset builder helpers: zip parsing, postcode matching and street filtering
     tests/test_addresses.py   25 tests   real addresses and postcodes
     tests/test_documents.py   26 tests   official national IDs and passports
-    tests/test_email_api.py   67 tests   provider chain, rate limits, tokens and API keys
+    tests/test_email_api.py   85 tests   provider chain, rate limits, tokens and API keys
     tests/test_email_resilience.py  8 tests   provider failures, rate limits and corrupted state
-    tests/test_history.py     23 tests   persistence, locking, concurrency
-    tests/test_main.py        48 tests   command-line flags, seeded reproducibility, table output
-    tests/test_exporter.py    19 tests   JSON, CSV, JSONL, SQLite, schema and clipboard exports
-    tests/test_export_sqlite.py  10 tests   the SQLite export itself, queried back with real SQL
-    tests/test_export_parquet.py  12 tests   the Parquet export itself, read back through pyarrow
+    tests/test_history.py     30 tests   persistence, locking, concurrency
+    tests/test_main.py        61 tests   command-line flags, seeded reproducibility, table output
+    tests/test_exporter.py    21 tests   JSON, CSV, JSONL, SQLite, schema and clipboard exports
+    tests/test_export_sqlite.py  11 tests   the SQLite export itself, queried back with real SQL
+    tests/test_export_parquet.py  13 tests   the Parquet export itself, read back through pyarrow
     tests/test_properties.py  24 tests   property-based invariants (Hypothesis)
     tests/test_schema.py      41 tests   the JSON Schema contract and its drift guards
-    tests/test_paths.py        6 tests   user data dir resolution, env overrides, legacy migration
+    tests/test_paths.py       12 tests   user data dir resolution, env overrides, legacy migration
     tests/test_applog.py       3 tests   shared logger wiring and idempotency
-    tests/test_repo_integrity.py 45 tests   the repo itself: compilation, dependencies, packaging metadata, README claims
+    tests/test_repo_integrity.py 47 tests   the repo itself: compilation, dependencies, packaging metadata, README claims
     tests/test_network.py      3 tests   real provider contracts against tempmail.lol, mail.tm and guerrillamail, excluded from the default runs (see The network suite)
 
 Run the whole suite with:
