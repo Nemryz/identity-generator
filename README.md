@@ -356,7 +356,7 @@ Run the whole suite with:
 
     python -X utf8 -m pytest tests/ -q
 
-The tests are integration-first: they exercise the real filesystem, the real Faker providers and the real address datasets in data/addresses/. The only external interaction that is stubbed is the temporary-email API, so the default runs are fully offline, and the two tests that exercise the real providers live in their own network-marked suite described below. Every feature is covered by at least one test that follows its happy path end to end.
+The tests are integration-first: they exercise the real filesystem, the real Faker providers and the real address datasets in data/addresses/. The only external interaction that is stubbed is the temporary-email API, so the default runs are fully offline, and the three tests that exercise the real providers live in their own network-marked suite described below. Every feature is covered by at least one test that follows its happy path end to end.
 
 Several tests exist to catch drift rather than to cover a line of code, and they are the ones that keep future changes honest. The schema and the generator are held to each other (every field generate_identity returns must be declared in the JSON Schema and every declared field must come back), the display label of an official document must exist for every locale that has a provider, and the CSV and the JSONL export must carry the same field set, so adding a locale or a field without finishing the surrounding wiring fails the suite with a message naming the offender instead of shipping quietly. Malformed values are fed to the schema on purpose too, which is what proves the constraints actually bite.
 
@@ -364,7 +364,7 @@ Property-based tests (test_properties.py, using Hypothesis) generate random unic
 
 The network suite lives in tests/test_network.py behind a marker that the default pytest command deselects, so it only runs when someone asks for it with `python -X utf8 -m pytest tests/ -m network` and a real internet connection. It creates a real inbox at tempmail.lol and another at mail.tm and reads both, verifying the status codes, the payload keys and the message shapes that the mocked tests imitate, because a provider contract that changes silently is invisible everywhere else. Each manual run consumes a couple of inbox creations of the tempmail.lol free tier quota of 15 per 30 minutes per IP, so run it sparingly, ideally after touching `identity_generator/email_api.py` or when a user reports a provider error.
 
-Every push and pull request runs the full suite on GitHub Actions (ubuntu-latest and windows-latest, Python 3.10 and 3.12), so a broken commit cannot land unnoticed, and a build job additionally creates the sdist and the wheel, runs `twine check`, and installs the wheel into a clean venv, where it must generate a real address from the packaged dataset.
+Every push and pull request runs the full suite on GitHub Actions (ubuntu-latest and windows-latest, Python 3.10, 3.12 and 3.13), so a broken commit cannot land unnoticed, and the coverage step fails below 85%. A build job additionally creates the sdist and the wheel, runs `twine check`, and installs the wheel into a clean venv, where it must generate a real address from the packaged dataset.
 
 ## Docker
 

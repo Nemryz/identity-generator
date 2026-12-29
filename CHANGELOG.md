@@ -20,7 +20,7 @@ The version lives in `pyproject.toml`. This project does not use git tags, so a 
 - Gradual mypy strictness (`disallow_untyped_defs`, `warn_return_any`, `strict_equality` and friends) configured in pyproject.toml, with the whole package now annotated.
 - Pre-commit hooks that mirror the CI lint exactly (file hygiene, ruff-check, flake8 with the same arguments, mypy through a local hook).
 - Gitleaks secret scanning over the full git history on every push and pull request.
-- Coverage reporting in CI with a 70% floor, and property-based tests for the password, ASCII-transliteration, email local-part and age invariants.
+- Coverage reporting in CI with an 85% floor on a matrix that now also exercises Python 3.13, and property-based tests for the password, ASCII-transliteration, email local-part and age invariants.
 
 ### Changed
 
