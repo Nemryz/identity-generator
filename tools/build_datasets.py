@@ -390,7 +390,7 @@ def _query_cell(
                     streets.append(clean)
             return streets
         except (requests.RequestException, ValueError):
-            print(f"  [osm] {endpoint} fallo, probando siguiente mirror...")
+            print(f"  [osm] {endpoint} failed, trying next mirror...")
             time.sleep(MIRROR_RETRY_SLEEP)
     return None
 
@@ -413,8 +413,8 @@ def fetch_streets(
             break
         result = _query_cell(session, bbox, cc, mirror)
         if result is None:
-            cell_label = f"celda {index + 1}/{len(queries)}" if bbox else "pais"
-            print(f"  [osm] {cell_label} omitida para {cc} (mirrors agotados)")
+            cell_label = f"cell {index + 1}/{len(queries)}" if bbox else "country"
+            print(f"  [osm] {cell_label} omitted for {cc} (mirrors exhausted)")
             continue
         for name in result:
             if len(streets) >= max_streets:
@@ -462,9 +462,9 @@ def build_locale(
         streets = fetch_streets(session, cc, cells, max_streets, mirror, sleep)
     streets = [street for street in streets if _keep_street(locale, street)]
     print(
-        f"  {locale}: {len(cities)} ciudades "
-        f"({matched} con postcode, {matched * 100 // max(len(cities), 1)}%)"
-        f", {len(streets)} calles"
+        f"  {locale}: {len(cities)} cities "
+        f"({matched} with postcode, {matched * 100 // max(len(cities), 1)}%)"
+        f", {len(streets)} streets"
     )
     return {
         "locale": locale,

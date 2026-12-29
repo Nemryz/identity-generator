@@ -3,7 +3,7 @@
 [![CI](https://github.com/Nemryz/identity-generator/actions/workflows/ci.yml/badge.svg)](https://github.com/Nemryz/identity-generator/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-537%20passed-brightgreen.svg)](tests)
+[![Tests](https://img.shields.io/badge/tests-563%20passed-brightgreen.svg)](tests)
 
 A command-line tool that produces complete, self-consistent synthetic identities. Every field in a generated profile (name, address, phone, postcode) belongs to the same country and language, so the data reads as coherent rather than a random mix of regional formats. Profiles are saved to a local history file and can be exported as JSON or CSV, or copied to the clipboard.
 
@@ -326,11 +326,12 @@ Writes take an exclusive lock file created with O_EXCL, which the operating syst
 
 ## Testing
 
-The project ships a fully automated test suite written with pytest, whose default run collects 537 tests across 17 modules plus a separate network suite of 3 tests that only runs when you ask for it, and every number below is exactly what pytest reports when it collects the file:
+The project ships a fully automated test suite written with pytest, whose default run collects 563 tests across 18 modules plus a separate network suite of 3 tests that only runs when you ask for it, and every number below is exactly what pytest reports when it collects the file:
 
     tests/test_generator.py   96 tests   identity fields, names, passwords, locale capabilities
     tests/test_datasets.py    66 tests   address dataset schema and quality
     tests/test_dataset_check.py  22 tests   the dataset validators themselves, broken synthetic datasets and structured results
+    tests/test_build_datasets.py  26 tests   the dataset builder helpers: zip parsing, postcode matching and street filtering
     tests/test_addresses.py   25 tests   real addresses and postcodes
     tests/test_documents.py   26 tests   official national IDs and passports
     tests/test_email_api.py   67 tests   provider chain, rate limits, tokens and API keys
@@ -429,7 +430,7 @@ identity_generator/schema.py
 
 tools/build_datasets.py
 
-    One-time offline script that builds the address datasets in identity_generator/data/addresses/ from GeoNames and OpenStreetMap data (see Data sources). Caches downloads in the system temp directory, retries across Overpass mirrors, and learns the zip-admin to cities-admin1 mapping so postal codes match the right region. The datasets are committed to the repository, so the script only needs to run when a refresh is wanted.
+    One-time offline script that builds the address datasets in identity_generator/data/addresses/ from GeoNames and OpenStreetMap data (see Data sources). Caches downloads in the system temp directory, retries across Overpass mirrors, and learns the zip-admin to cities-admin1 mapping so postal codes match the right region. Its parsing, matching and filtering helpers are exercised offline by tests/test_build_datasets.py against synthetic zip tables and Overpass-shaped payloads, so a regression in the builder is caught without touching the network. The datasets are committed to the repository, so the script only needs to run when a refresh is wanted.
 
 identity_generator/data/addresses/
 
