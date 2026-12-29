@@ -66,8 +66,8 @@ def get_temp_email(
     if provider == "custom":
         if not custom:
             raise ValueError(
-                "--email-provider custom necesita dominios catch-all en "
-                "domains.json y no hay ninguno configurado."
+                "--email-provider custom needs catch-all domains in "
+                "domains.json and none is configured."
             )
         _record_usage("custom")
         return {
@@ -95,7 +95,7 @@ def get_temp_email(
     if provider != "auto":
         creator = _FORCED_CREATORS.get(provider)
         if creator is None:
-            raise ValueError(f"Proveedor de email desconocido: {provider!r}")
+            raise ValueError(f"Unknown email provider: {provider!r}")
         if _can_use(provider):
             result = creator(local)
             if result is not None:
@@ -106,9 +106,9 @@ def get_temp_email(
                     "token": token or None,
                     "provider": provider,
                 }
-            logger.warning(f"{provider} no disponible - usando correo offline")
+            logger.warning(f"{provider} unavailable - using offline email")
         else:
-            logger.warning(f"{provider} en el limite - usando correo offline")
+            logger.warning(f"{provider} at the limit - using offline email")
         _record_usage("offline")
         return {
             "email": _offline_email(local),
@@ -166,11 +166,11 @@ def check_inbox(identity: dict, limit: int = 10) -> list[dict]:
     token = identity.get("email_token")
     if provider == "custom":
         raise ValueError(
-            "Esta dirección se reenvía a tu bandeja de correo real "
-            "(dominio catch-all) - revisa tu correo."
+            "This address forwards to your real inbox (catch-all domain) - "
+            "check your mail."
         )
     if not token:
-        raise ValueError("Esta identidad no tiene un inbox usable (correo offline).")
+        raise ValueError("This identity has no usable inbox (offline email).")
     if provider == "tempmail":
         return _tempmail_read(token, limit)
     if provider == "mailtm":
@@ -178,8 +178,8 @@ def check_inbox(identity: dict, limit: int = 10) -> list[dict]:
     if provider == "guerrilla":
         return _guerrilla_read(token, limit)
     raise ValueError(
-        "Proveedor de email desconocido o identidad antigua sin email_provider; "
-        "regenera la identidad."
+        "Unknown email provider or old identity without email_provider; "
+        "regenerate the identity."
     )
 
 
@@ -193,11 +193,11 @@ def usage_summary() -> str:
     for provider in providers:
         limit = PROVIDER_LIMITS[provider]
         count = _usage_count(provider)
-        window = f"ventana {limit['window']}s" if limit["window"] else "sin límite"
-        lines.append(f"    {provider:<10} {count} creaciones  ({window})")
+        window = f"window {limit['window']}s" if limit["window"] else "unlimited"
+        lines.append(f"    {provider:<10} {count} creations  ({window})")
         read_key = f"read_{provider}"
         if usage.get(read_key):
-            lines.append(f"    {read_key:<9} {len(usage[read_key])} lecturas")
+            lines.append(f"    {read_key:<9} {len(usage[read_key])} reads")
     return "\n".join(lines)
 
 
@@ -276,11 +276,11 @@ def set_api_key(provider: str, key: str) -> None:
     key = key.strip()
     if provider not in KEY_PROVIDERS:
         raise ValueError(
-            f"Proveedor desconocido: {provider!r}. "
-            "Solo tempmail admite claves (mail.tm es gratuito y no las usa)."
+            f"Unknown provider: {provider!r}. "
+            "Only tempmail accepts keys (mail.tm is free and does not use them)."
         )
     if not key:
-        raise ValueError("La clave esta vacia.")
+        raise ValueError("The key is empty.")
     keys = load_api_keys()
     keys[provider] = key
     _save_keys(keys)
@@ -314,9 +314,9 @@ def keys_summary() -> str:
             lines.append(f"    {provider:<10} {mask_api_key(key)}")
         else:
             lines.append(
-                f"    {provider:<10} (sin clave, tier gratuito con limite por IP)"
+                f"    {provider:<10} (no key, free tier with per-IP limit)"
             )
-    lines.append(f"    archivo: {KEYS_FILE}")
+    lines.append(f"    file: {KEYS_FILE}")
     return "\n".join(lines)
 
 
@@ -417,7 +417,7 @@ def _guerrilla_read(token: str, limit: int) -> list[dict]:
         _record_usage("read_guerrilla")
         return result
     except Exception:  # noqa: BLE001
-        logger.warning("no se pudo consultar el inbox de guerrillamail")
+        logger.warning("could not query the guerrillamail inbox")
         return []
 
 
@@ -511,7 +511,7 @@ def _tempmail_read(token: str, limit: int) -> list[dict]:
             for msg in messages
         ]
     except Exception:  # noqa: BLE001
-        logger.warning("no se pudo consultar el inbox de tempmail.lol")
+        logger.warning("could not query the tempmail.lol inbox")
         return []
 
 
@@ -549,7 +549,7 @@ def _mailtm_read(token: str, limit: int) -> list[dict]:
         _record_usage("read_mailtm")
         return result
     except Exception:  # noqa: BLE001
-        logger.warning("no se pudo consultar el inbox de mail.tm")
+        logger.warning("could not query the mail.tm inbox")
         return []
 
 
@@ -588,9 +588,9 @@ def _warn_provider(provider: str, next_name: str) -> None:
     count = _usage_count(provider)
     status = f"{count}/{limit['max']}"
     if count >= limit["max"]:
-        logger.warning(f"{provider} en el límite ({status}) - usando {next_name}")
+        logger.warning(f"{provider} at the limit ({status}) - using {next_name}")
     elif count >= limit["max"] * _WARNING_THRESHOLD:
-        logger.warning(f"{provider} cerca del límite ({status})")
+        logger.warning(f"{provider} near the limit ({status})")
 
 
 def _record_usage(provider: str) -> None:

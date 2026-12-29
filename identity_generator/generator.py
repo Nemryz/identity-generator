@@ -276,7 +276,7 @@ def generate_identity(
     if reuse:
         email_info = hist.find_usable_email()
         if email_info is None:
-            logger.info("no hay inbox previo reutilizable - creando uno nuevo")
+            logger.info("no previous reusable inbox - creating a new one")
     if email_info is None:
         email_info = get_temp_email(
             first, last, usable=email_usable, provider=email_provider

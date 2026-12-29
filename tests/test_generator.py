@@ -175,7 +175,7 @@ def test_reuse_falls_back_to_creation_without_previous(monkeypatch, caplog):
 
     identity = generate_identity(locale="en_US", reuse=True)
     assert identity["email"] == "test@example.com"
-    assert "no hay inbox previo" in caplog.text
+    assert "no previous reusable inbox" in caplog.text
 
 
 def test_cjk_name_username_falls_back_to_user_prefix(monkeypatch):

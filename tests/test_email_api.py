@@ -173,7 +173,7 @@ def test_custom_email_has_numeric_suffix(monkeypatch):
 
 
 def test_check_inbox_custom_raises_forwarding_message(usage_file):
-    with pytest.raises(ValueError, match="tu bandeja"):
+    with pytest.raises(ValueError, match="real inbox"):
         check_inbox(
             {
                 "email": "x@mail.midominio.com",
@@ -292,7 +292,7 @@ def test_tempmail_skipped_at_limit(usage_file, fake_clock, monkeypatch, caplog):
     result = get_temp_email("Carlos", "García")
     assert result["token"] is None
     assert result["email"].startswith("carlos.garcia@")
-    assert "en el límite" in caplog.text
+    assert "at the limit" in caplog.text
     assert "mail.tm" in caplog.text
 
 
@@ -408,7 +408,7 @@ def test_check_inbox_fetch_failure_returns_empty(usage_file, monkeypatch, caplog
         {"email": "x@tmp.com", "email_token": "t", "email_provider": "tempmail"}
     )
     assert messages == []
-    assert "no se pudo consultar" in caplog.text
+    assert "could not query" in caplog.text
 
 
 def test_corrupt_usage_file_is_backed_up_and_reset(usage_file, caplog):
@@ -458,13 +458,13 @@ def test_set_api_key_replaces_previous_value(keys_file):
 
 
 def test_set_api_key_rejects_mailtm(keys_file):
-    with pytest.raises(ValueError, match="Solo tempmail"):
+    with pytest.raises(ValueError, match="Only tempmail"):
         email_api.set_api_key("mailtm", "whatever")
     assert not keys_file.exists()
 
 
 def test_set_api_key_rejects_empty_key(keys_file):
-    with pytest.raises(ValueError, match="vacia"):
+    with pytest.raises(ValueError, match="empty"):
         email_api.set_api_key("tempmail", "   ")
     assert not keys_file.exists()
 
@@ -513,12 +513,12 @@ def test_keys_summary_masks_stored_key(keys_file):
     summary = email_api.keys_summary()
     assert "MYSECRET" not in summary
     assert "tm.9" in summary
-    assert "sin clave" not in summary
+    assert "no key" not in summary
 
 
 def test_keys_summary_shows_free_tier_without_key(keys_file):
     summary = email_api.keys_summary()
-    assert "sin clave" in summary
+    assert "no key" in summary
     assert str(keys_file) in summary
 
 

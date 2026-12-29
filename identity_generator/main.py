@@ -470,24 +470,24 @@ def main() -> None:
             sys.exit(1)
         print(
             Fore.GREEN
-            + f"\n  Clave guardada para {provider.lower()} en "
+            + f"\n  Key stored for {provider.lower()} in "
             + f"{email_api.KEYS_FILE}"
         )
-        print(_DIM + "  (visible solo parcialmente, nunca se imprime completa)\n")
+        print(_DIM + "  (shown only partially, never printed in full)\n")
         sys.exit(0)
 
     if args.clear_key:
         provider = args.clear_key[0]
         if email_api.clear_api_key(provider):
             print(
-                Fore.GREEN + f"\n  Clave de {provider.lower()} eliminada.\n"
+                Fore.GREEN + f"\n  Key for {provider.lower()} removed.\n"
             )
         else:
-            print(Fore.YELLOW + f"\n  No habia clave guardada para {provider}.\n")
+            print(Fore.YELLOW + f"\n  No stored key for {provider}.\n")
         sys.exit(0)
 
     if args.email_keys:
-        print(_LABEL + "\n  Claves de API de email:\n")
+        print(_LABEL + "\n  Email API keys:\n")
         print(email_api.keys_summary())
         print()
         sys.exit(0)
