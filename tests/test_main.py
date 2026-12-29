@@ -1,8 +1,9 @@
-# CLI tests for main.py: I run the real entry point in a subprocess to verify argument handling, especially the friendly error for unsupported --locale values, and every subprocess points IDENTITY_HISTORY_FILE at a temporary path so the generated identities never pollute the real history.json of the project. The early-exit commands that must never generate anything are also exercised in process with a poisoned generate_identity.
+# CLI tests for main.py: most commands run in process with the history, usage, keys and domains paths pointed at a temporary directory, so the suite needs no subprocess per case and never pollutes the real state files. A handful of subprocess tests keep the real launcher, the environment overrides, the log file and the help output covered end to end.
 
 import csv
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,15 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+class _Result:
+    # I mirror the CompletedProcess attributes the assertions read, so a test can switch between the in-process runner and a real subprocess without touching its checks.
+    def __init__(self, returncode: int, stdout: str, stderr: str):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
 
 
 def _run(history_file: Path, *args: str) -> subprocess.CompletedProcess:
@@ -31,6 +41,44 @@ def _run(history_file: Path, *args: str) -> subprocess.CompletedProcess:
     )
 
 
+@pytest.fixture
+def cli(tmp_path, monkeypatch, capsys):
+    # I run the real main() in process against temporary state files and a temporary working directory, capturing stdout and stderr the way a subprocess would, and I reset the seeded generator afterwards so no test leaks its seed into the next one.
+    from identity_generator import email_api, generator, history
+    from identity_generator import main as main_module
+
+    monkeypatch.setattr(history, "HISTORY_FILE", tmp_path / "history.json")
+    monkeypatch.setattr(email_api, "USAGE_FILE", tmp_path / "email_usage.json")
+    monkeypatch.setattr(email_api, "KEYS_FILE", tmp_path / "email_keys.json")
+    monkeypatch.setattr(
+        email_api, "CUSTOM_DOMAINS_FILE", tmp_path / "domains.json"
+    )
+    monkeypatch.setattr(main_module, "setup_logging", lambda verbose=False: None)
+    monkeypatch.chdir(tmp_path)
+
+    def _invoke(*args: str) -> _Result:
+        monkeypatch.setattr(sys, "argv", ["identity-generator", *args])
+        returncode = 0
+        try:
+            main_module.main()
+        except SystemExit as exc:
+            returncode = exc.code if isinstance(exc.code, int) else 1
+        captured = capsys.readouterr()
+        return _Result(returncode, captured.out, captured.err)
+
+    yield _invoke
+    generator.set_seed(None)
+
+
+def _poison_generate(monkeypatch):
+    from identity_generator import main as main_module
+
+    def _poison(**_kwargs):
+        raise AssertionError("generate_identity must not run here")
+
+    monkeypatch.setattr(main_module, "generate_identity", _poison)
+
+
 def test_unknown_locale_fails_with_friendly_error(tmp_path):
     result = _run(tmp_path / "history.json", "--locale", "xx_XX")
     assert result.returncode == 2
@@ -39,15 +87,15 @@ def test_unknown_locale_fails_with_friendly_error(tmp_path):
     assert "--list-locales" in result.stderr
 
 
-def test_list_locales_exits_cleanly(tmp_path):
-    result = _run(tmp_path / "history.json", "--list-locales")
+def test_list_locales_exits_cleanly(cli):
+    result = cli("--list-locales")
     assert result.returncode == 0
     assert "es_ES" in result.stdout
     assert "en_US" in result.stdout
 
 
-def test_faker_only_locale_accepted(tmp_path):
-    result = _run(tmp_path / "history.json", "--locale", "en_CA")
+def test_faker_only_locale_accepted(cli):
+    result = cli("--locale", "en_CA", "--email-offline")
     assert result.returncode == 0
     assert "Generating identity" in result.stdout
 
@@ -60,7 +108,7 @@ def test_generated_identity_goes_to_env_history_file(tmp_path):
         else None
     )
     history_file = tmp_path / "custom_history.json"
-    result = _run(history_file, "--locale", "en_US")
+    result = _run(history_file, "--locale", "en_US", "--email-offline")
     assert result.returncode == 0
     entries = json.loads(history_file.read_text(encoding="utf-8"))
     assert len(entries) == 1
@@ -73,8 +121,8 @@ def test_generated_identity_goes_to_env_history_file(tmp_path):
     assert after == before
 
 
-def test_email_usage_flag_shows_counters(tmp_path):
-    result = _run(tmp_path / "history.json", "--email-usage")
+def test_email_usage_flag_shows_counters(cli):
+    result = cli("--email-usage")
     assert result.returncode == 0
     assert "mailtm" in result.stdout
     assert "tempmail" in result.stdout
@@ -98,67 +146,71 @@ def _usable_identity(identity_id="11111111-2222-3333-4444-555555555555"):
     }
 
 
-def test_check_inbox_latest_uses_stored_token(tmp_path):
-    history_file = tmp_path / "history.json"
-    _write_history(history_file, [_usable_identity()])
-    result = _run(history_file, "--check-inbox")
+def _fake_inbox(monkeypatch):
+    from identity_generator import email_api
+
+    def _check(identity, limit=10):
+        return [{"from": "robot@example.com", "subject": "Code", "text": "1234"}]
+
+    monkeypatch.setattr(email_api, "check_inbox", _check)
+
+
+def test_check_inbox_latest_uses_stored_token(cli, tmp_path, monkeypatch):
+    _write_history(tmp_path / "history.json", [_usable_identity()])
+    _fake_inbox(monkeypatch)
+    result = cli("--check-inbox")
     assert result.returncode == 0
     assert "Checking inbox" in result.stdout
     assert "ana.lopez@tmp.com" in result.stdout
+    assert "Code" in result.stdout
 
 
-def test_check_inbox_by_uuid(tmp_path):
-    history_file = tmp_path / "history.json"
+def test_check_inbox_by_uuid(cli, tmp_path, monkeypatch):
     _write_history(
-        history_file,
+        tmp_path / "history.json",
         [_usable_identity("aaaaaaaa-0000-0000-0000-000000000000")],
     )
-    result = _run(
-        history_file, "--check-inbox", "aaaaaaaa-0000-0000-0000-000000000000"
+    _fake_inbox(monkeypatch)
+    result = cli(
+        "--check-inbox", "aaaaaaaa-0000-0000-0000-000000000000"
     )
     assert result.returncode == 0
     assert "Checking inbox" in result.stdout
 
 
-def test_check_inbox_unknown_uuid_reports_not_found(tmp_path):
-    history_file = tmp_path / "history.json"
-    _write_history(history_file, [_usable_identity()])
-    result = _run(history_file, "--check-inbox", "no-such-uuid")
+def test_check_inbox_unknown_uuid_reports_not_found(cli, tmp_path):
+    _write_history(tmp_path / "history.json", [_usable_identity()])
+    result = cli("--check-inbox", "no-such-uuid")
     assert result.returncode == 0
     assert "No identity found" in result.stdout
 
 
-def test_check_inbox_empty_history_reports_none(tmp_path):
-    history_file = tmp_path / "history.json"
-    _write_history(history_file, [])
-    result = _run(history_file, "--check-inbox")
+def test_check_inbox_empty_history_reports_none(cli, tmp_path):
+    _write_history(tmp_path / "history.json", [])
+    result = cli("--check-inbox")
     assert result.returncode == 0
     assert "No identities in history" in result.stdout
 
 
-def test_reuse_flag_copies_previous_inbox(tmp_path):
-    history_file = tmp_path / "history.json"
-    _write_history(history_file, [_usable_identity()])
-    result = _run(history_file, "--reuse", "--locale", "en_US")
+def test_reuse_flag_copies_previous_inbox(cli, tmp_path):
+    _write_history(tmp_path / "history.json", [_usable_identity()])
+    result = cli("--reuse", "--locale", "en_US")
     assert result.returncode == 0
-    entries = json.loads(history_file.read_text(encoding="utf-8"))
+    entries = json.loads((tmp_path / "history.json").read_text(encoding="utf-8"))
     assert len(entries) == 2
     assert entries[1]["email"] == "ana.lopez@tmp.com"
     assert entries[1]["email_token"] == "deadbeef"
     assert entries[1]["email_provider"] == "tempmail"
 
 
-def test_delay_flag_prints_throttle_message(tmp_path):
-    history_file = tmp_path / "history.json"
-    result = _run(history_file, "--delay", "0.01", "--locale", "en_US")
+def test_delay_flag_prints_throttle_message(cli):
+    result = cli("--delay", "0.01", "--locale", "en_US", "--email-offline")
     assert result.returncode == 0
     assert "[throttle]" in result.stdout
 
 
-def test_batch_count_writes_history_and_csv(tmp_path):
-    history_file = tmp_path / "history.json"
-    result = _run(
-        history_file,
+def test_batch_count_writes_history_and_csv(cli, tmp_path):
+    result = cli(
         "--count",
         "3",
         "--email-offline",
@@ -169,40 +221,31 @@ def test_batch_count_writes_history_and_csv(tmp_path):
         "en_US",
     )
     assert result.returncode == 0
-    entries = json.loads(history_file.read_text(encoding="utf-8"))
+    entries = json.loads((tmp_path / "history.json").read_text(encoding="utf-8"))
     assert len(entries) == 3
     assert "[3/3]" in result.stdout
     assert "Batch complete: 3 identities" in result.stdout
     assert "[throttle]" in result.stdout
 
-    csv_path = REPO_ROOT / "identities.csv"
+    csv_path = tmp_path / "identities.csv"
     assert csv_path.exists()
     with csv_path.open(encoding="utf-8", newline="") as fh:
         rows = list(csv.DictReader(fh))
     assert len(rows) == 3
     assert "email_token" not in rows[0]
-    csv_path.unlink()
 
 
-def test_gender_flag_pins_the_identity(tmp_path):
-    history_file = tmp_path / "h.json"
-    result = _run(
-        history_file,
-        "--gender",
-        "female",
-        "--email-offline",
-        "--locale",
-        "en_US",
+def test_gender_flag_pins_the_identity(cli, tmp_path):
+    result = cli(
+        "--gender", "female", "--email-offline", "--locale", "en_US"
     )
     assert result.returncode == 0
-    entries = json.loads(history_file.read_text(encoding="utf-8"))
+    entries = json.loads((tmp_path / "history.json").read_text(encoding="utf-8"))
     assert entries[0]["gender"] == "female"
 
 
-def test_age_flags_bound_the_generated_age(tmp_path):
-    history_file = tmp_path / "h.json"
-    result = _run(
-        history_file,
+def test_age_flags_bound_the_generated_age(cli, tmp_path):
+    result = cli(
         "--min-age",
         "30",
         "--max-age",
@@ -212,28 +255,25 @@ def test_age_flags_bound_the_generated_age(tmp_path):
         "en_US",
     )
     assert result.returncode == 0
-    entries = json.loads(history_file.read_text(encoding="utf-8"))
+    entries = json.loads((tmp_path / "history.json").read_text(encoding="utf-8"))
     assert 30 <= entries[0]["age"] <= 35
 
 
-def test_invalid_age_range_fails_with_friendly_error(tmp_path):
-    result = _run(tmp_path / "h.json", "--min-age", "50", "--max-age", "30")
+def test_invalid_age_range_fails_with_friendly_error(cli):
+    result = cli("--min-age", "50", "--max-age", "30")
     assert result.returncode == 2
     assert "--max-age must be at least --min-age" in result.stderr
 
 
-def test_count_zero_is_rejected(tmp_path):
-    result = _run(tmp_path / "h.json", "--count", "0")
+def test_count_zero_is_rejected(cli):
+    result = cli("--count", "0")
     assert result.returncode == 2
     assert "--count must be at least 1" in result.stderr
 
 
-def test_no_history_flag_skips_history_but_still_exports(tmp_path, monkeypatch):
+def test_no_history_flag_skips_history_but_still_exports(cli, tmp_path):
     # I skip the history write while still asking for the CSV export, so a seeding batch lands in the file and the history stays untouched.
-    monkeypatch.chdir(tmp_path)
-    history_file = tmp_path / "h.json"
-    result = _run(
-        history_file,
+    result = cli(
         "--count",
         "2",
         "--email-offline",
@@ -243,7 +283,7 @@ def test_no_history_flag_skips_history_but_still_exports(tmp_path, monkeypatch):
         "--csv",
     )
     assert result.returncode == 0
-    assert not history_file.exists()
+    assert not (tmp_path / "history.json").exists()
     csv_path = tmp_path / "identities.csv"
     assert csv_path.exists()
     with csv_path.open(encoding="utf-8", newline="") as fh:
@@ -251,11 +291,8 @@ def test_no_history_flag_skips_history_but_still_exports(tmp_path, monkeypatch):
     assert len(rows) == 2
 
 
-def test_batch_count_one_prints_full_profile(tmp_path):
-    history_file = tmp_path / "history.json"
-    result = _run(
-        history_file, "--count", "1", "--email-offline", "--locale", "en_US"
-    )
+def test_batch_count_one_prints_full_profile(cli):
+    result = cli("--count", "1", "--email-offline", "--locale", "en_US")
     assert result.returncode == 0
     assert "IDENTITY" in result.stdout
     assert "[1/1]" not in result.stdout
@@ -302,11 +339,11 @@ _PROFILE_FIELDS = (
 )
 
 
-def _profile(result: subprocess.CompletedProcess) -> dict:
-    # I pull the printed profile fields back out of the terminal so a reproducibility check needs no file at all and never pollutes the project directory.
+def _profile(result) -> dict:
+    # I pull the printed profile fields back out of the terminal so a reproducibility check needs no file at all and never pollutes the project directory, stripping any ANSI colour codes first.
     values = {}
     for line in result.stdout.splitlines():
-        stripped = line.strip()
+        stripped = _ANSI.sub("", line).strip()
         for field in _PROFILE_FIELDS:
             if stripped.startswith(field):
                 _, _, value = stripped.partition(field)
@@ -314,66 +351,69 @@ def _profile(result: subprocess.CompletedProcess) -> dict:
     return values
 
 
-def test_same_seed_reproduces_the_whole_profile(tmp_path):
-    # I run the real CLI twice with the same seed and compare every printed field, which is the end-to-end proof that a seeded run is reproducible.
-    first = _run(tmp_path / "h1.json", "--seed", "42", "--email-offline", "--locale", "es_ES")
-    second = _run(tmp_path / "h2.json", "--seed", "42", "--email-offline", "--locale", "es_ES")
+def test_same_seed_reproduces_the_whole_profile(cli):
+    # I run the CLI twice with the same seed and compare every printed field, which is the end-to-end proof that a seeded run is reproducible.
+    first = cli("--seed", "42", "--email-offline", "--locale", "es_ES")
+    second = cli("--seed", "42", "--email-offline", "--locale", "es_ES")
     assert first.returncode == 0 and second.returncode == 0
     profile_first, profile_second = _profile(first), _profile(second)
     assert len(profile_first) == len(_PROFILE_FIELDS)
     assert profile_first == profile_second
 
 
-def test_different_seeds_produce_different_profiles(tmp_path):
+def test_different_seeds_produce_different_profiles(cli):
     # I check a different seed moves the profile, so the flag is really seeding something and not being ignored.
-    first = _run(tmp_path / "h1.json", "--seed", "42", "--email-offline", "--locale", "es_ES")
-    second = _run(tmp_path / "h3.json", "--seed", "99", "--email-offline", "--locale", "es_ES")
+    first = cli("--seed", "42", "--email-offline", "--locale", "es_ES")
+    second = cli("--seed", "99", "--email-offline", "--locale", "es_ES")
     assert _profile(first) != _profile(second)
 
 
-def test_unseeded_runs_differ(tmp_path):
+def test_unseeded_runs_differ(cli):
     # I check two runs without --seed differ, guarding against the seeding having become unconditional.
-    first = _run(tmp_path / "h1.json", "--email-offline", "--locale", "es_ES")
-    second = _run(tmp_path / "h2.json", "--email-offline", "--locale", "es_ES")
+    first = cli("--email-offline", "--locale", "es_ES")
+    second = cli("--email-offline", "--locale", "es_ES")
     assert _profile(first) != _profile(second)
 
 
-def _batch_lines(result: subprocess.CompletedProcess) -> list[str]:
+def _batch_lines(result) -> list[str]:
     # I collect the compact batch lines the CLI prints in batch mode.
     return [
-        line.strip()
+        _ANSI.sub("", line).strip()
         for line in result.stdout.splitlines()
         if line.strip().startswith("[") and "] " in line
     ]
 
 
-def test_seeded_batch_repeats_the_same_sequence(tmp_path):
+def test_seeded_batch_repeats_the_same_sequence(cli):
     # I check a seeded batch is reproducible as a whole sequence, which is what a fixture file for a test suite needs.
-    first = _run(tmp_path / "h1.json", "--seed", "7", "--email-offline", "--count", "3")
-    second = _run(tmp_path / "h2.json", "--seed", "7", "--email-offline", "--count", "3")
+    first = cli("--seed", "7", "--email-offline", "--count", "3")
+    second = cli("--seed", "7", "--email-offline", "--count", "3")
     lines_first, lines_second = _batch_lines(first), _batch_lines(second)
     assert len(lines_first) == 3
     assert lines_first == lines_second
 
 
-def test_seeded_batch_entries_are_distinct(tmp_path):
+def test_seeded_batch_entries_are_distinct(cli):
     # I check the identities inside one seeded run still differ, because reseeding per identity would have collapsed the batch into duplicates.
-    result = _run(tmp_path / "h1.json", "--seed", "7", "--email-offline", "--count", "5")
-    names = {line.split("]")[1].split("—")[0].strip() for line in _batch_lines(result)}
+    result = cli("--seed", "7", "--email-offline", "--count", "5")
+    names = {
+        line.split("]")[1].split("—")[0].strip()
+        for line in _batch_lines(result)
+    }
     assert len(names) == 5
 
 
-def test_seed_and_locale_work_together(tmp_path):
+def test_seed_and_locale_work_together(cli):
     # I check a seeded run with an explicit locale stays reproducible, since --locale also consumes the seeded random stream.
-    first = _run(tmp_path / "h1.json", "--seed", "3", "--email-offline", "--locale", "de_DE")
-    second = _run(tmp_path / "h2.json", "--seed", "3", "--email-offline", "--locale", "de_DE")
+    first = cli("--seed", "3", "--email-offline", "--locale", "de_DE")
+    second = cli("--seed", "3", "--email-offline", "--locale", "de_DE")
     assert _profile(first) == _profile(second)
 
 
-def test_seed_without_locale_is_reproducible(tmp_path):
+def test_seed_without_locale_is_reproducible(cli):
     # I check the default random locale is reproducible too, because random.choice draws from the seeded stream and must not break determinism.
-    first = _run(tmp_path / "h1.json", "--seed", "11", "--email-offline")
-    second = _run(tmp_path / "h2.json", "--seed", "11", "--email-offline")
+    first = cli("--seed", "11", "--email-offline")
+    second = cli("--seed", "11", "--email-offline")
     assert _profile(first) == _profile(second)
 
 
@@ -389,16 +429,19 @@ def test_schema_flag_prints_valid_json(tmp_path):
     assert "national_id" in payload["properties"]
 
 
-def test_schema_flag_exits_without_generating(tmp_path):
+def test_schema_flag_exits_without_generating(cli, monkeypatch):
     # I check the flag short-circuits, so asking for the schema never creates an identity or touches the providers.
-    result = _run(tmp_path / "h1.json", "--schema")
+    _poison_generate(monkeypatch)
+    result = cli("--schema")
+    assert result.returncode == 0
     assert "Generating identity" not in result.stdout
     assert "IDENTITY" not in result.stdout
 
 
-def test_schema_flag_documents_the_nullable_fields(tmp_path):
+def test_schema_flag_documents_the_nullable_fields(cli):
     # I check the published schema admits null for the three fields the generator can leave empty, so a consumer does not read it as a bug.
-    payload = json.loads(_run(tmp_path / "h1.json", "--schema").stdout)
+    result = cli("--schema")
+    payload = json.loads(result.stdout)
     for field in ("national_id", "email_token", "email_provider"):
         assert payload["properties"][field]["type"] == ["string", "null"]
 
@@ -406,56 +449,106 @@ def test_schema_flag_documents_the_nullable_fields(tmp_path):
 # --- --list-locales (A4) -------------------------------------------------------------
 
 
-def test_list_locales_prints_the_capability_table(tmp_path):
+def test_list_locales_prints_the_capability_table(cli):
     # I check the flag renders the table with its header instead of a bare list of codes.
-    result = _run(tmp_path / "h1.json", "--list-locales")
+    result = cli("--list-locales")
     assert result.returncode == 0
-    for column in ("Locale", "Country", "Document", "Passport", "Address", "Cities/streets"):
+    for column in (
+        "Locale",
+        "Country",
+        "Document",
+        "Passport",
+        "Address",
+        "Cities/streets",
+    ):
         assert column in result.stdout
 
 
-def test_list_locales_shows_every_supported_locale(tmp_path):
+def test_list_locales_shows_every_supported_locale(cli):
     # I check no locale disappears from the table, which is the whole point of the command.
-    result = _run(tmp_path / "h1.json", "--list-locales")
+    result = cli("--list-locales")
     from identity_generator.generator import get_supported_locales
 
     for locale in get_supported_locales():
         assert locale in result.stdout
 
 
-def test_list_locales_shows_documents_and_fallbacks(tmp_path):
+def test_list_locales_shows_documents_and_fallbacks(cli):
     # I check a known document label and the Faker fallback both reach the terminal, which proves the capability values are wired to the table and not only tested in isolation.
-    result = _run(tmp_path / "h1.json", "--list-locales")
+    result = cli("--list-locales")
     assert "NIF/DNI" in result.stdout
     assert "Codice fiscale" in result.stdout
     assert "Faker fallback" in result.stdout
 
 
-def test_email_provider_invalid_choice_fails(tmp_path):
-    result = _run(tmp_path / "h1.json", "--email-provider", "nope")
+def test_email_provider_invalid_choice_fails(cli):
+    result = cli("--email-provider", "nope")
     assert result.returncode == 2
     assert "invalid choice" in result.stderr
 
 
-def test_email_provider_offline_writes_the_provider_to_history(tmp_path):
+def test_email_provider_offline_writes_the_provider_to_history(cli, tmp_path):
     # I run the forced offline provider through the real entry point and read the history file back, because the provider field is what --check-inbox trusts later.
-    history_file = tmp_path / "h1.json"
-    result = _run(history_file, "--email-provider", "offline", "--locale", "es_ES")
+    result = cli("--email-provider", "offline", "--locale", "es_ES")
     assert result.returncode == 0
     assert "Generating identity" in result.stdout
-    identities = json.loads(history_file.read_text(encoding="utf-8"))
+    identities = json.loads(
+        (tmp_path / "history.json").read_text(encoding="utf-8")
+    )
     assert identities[-1]["email_provider"] == "offline"
     assert identities[-1]["email_token"] is None
 
 
-def test_email_provider_custom_without_domains_fails_friendly(tmp_path):
+def test_email_provider_custom_without_domains_fails_friendly(cli):
     # I force the custom provider with no catch-all domains configured and expect a readable message, never a traceback.
-    result = _run(
-        tmp_path / "h1.json", "--email-provider", "custom", "--locale", "es_ES"
-    )
+    result = cli("--email-provider", "custom", "--locale", "es_ES")
     assert result.returncode == 1
     assert "domains.json" in result.stdout
     assert "Traceback" not in result.stderr
+
+
+# --- API key commands ----------------------------------------------------------------
+
+
+def test_set_key_command_stores_the_key_without_echoing_it(cli, tmp_path):
+    result = cli("--set-key", "tempmail", "tm.1234567890.SECRET")
+    assert result.returncode == 0
+    assert "Key stored for tempmail" in result.stdout
+    assert "SECRET" not in result.stdout
+    keys = json.loads(
+        (tmp_path / "email_keys.json").read_text(encoding="utf-8")
+    )
+    assert keys == {"tempmail": "tm.1234567890.SECRET"}
+
+
+def test_clear_key_command_reports_removed_and_missing(cli, tmp_path):
+    cli("--set-key", "tempmail", "tm.1.abc")
+    removed = cli("--clear-key", "tempmail")
+    assert removed.returncode == 0
+    assert "Key for tempmail removed" in removed.stdout
+    keys = json.loads(
+        (tmp_path / "email_keys.json").read_text(encoding="utf-8")
+    )
+    assert keys == {}
+    missing = cli("--clear-key", "tempmail")
+    assert missing.returncode == 0
+    assert "No stored key for tempmail" in missing.stdout
+
+
+def test_email_keys_command_masks_the_stored_key(cli):
+    cli("--set-key", "tempmail", "tm.9998887777.MYSECRET")
+    result = cli("--email-keys")
+    assert result.returncode == 0
+    assert "Email API keys" in result.stdout
+    assert "MYSECRET" not in result.stdout
+    assert "tm.9" in result.stdout
+
+
+def test_set_key_rejects_an_unknown_provider(cli, tmp_path):
+    result = cli("--set-key", "mailtm", "whatever")
+    assert result.returncode == 1
+    assert "Only tempmail" in result.stdout
+    assert not (tmp_path / "email_keys.json").exists()
 
 
 def test_email_provider_flag_mentions_choices_in_help(tmp_path):
@@ -466,64 +559,52 @@ def test_email_provider_flag_mentions_choices_in_help(tmp_path):
         assert choice in result.stdout
 
 
-def test_check_datasets_passes_on_the_packaged_datasets(monkeypatch, capsys):
+def test_check_datasets_passes_on_the_packaged_datasets(cli, monkeypatch):
     # I run the command in process against the real packaged datasets, with generate_identity poisoned so reaching it would fail the test instead of the exit code hiding it.
-    from identity_generator import main as main_module
-
-    def _poison(**_kwargs):
-        raise AssertionError("generate_identity must not run during --check-datasets")
-
-    monkeypatch.setattr(main_module, "generate_identity", _poison)
-    monkeypatch.setattr(sys, "argv", ["identity-generator", "--check-datasets"])
-    with pytest.raises(SystemExit) as excinfo:
-        main_module.main()
-    assert excinfo.value.code == 0
-    output = capsys.readouterr().out
-    assert "Dataset validation" in output
+    _poison_generate(monkeypatch)
+    result = cli("--check-datasets")
+    assert result.returncode == 0
+    assert "Dataset validation" in result.stdout
     for locale in ("de_DE", "en_US", "es_CO", "pt_BR"):
-        assert locale in output
-    assert "all valid" in output
+        assert locale in result.stdout
+    assert "all valid" in result.stdout
 
 
-def test_check_datasets_exits_one_on_a_broken_dataset(tmp_path, monkeypatch, capsys):
+def test_check_datasets_exits_one_on_a_broken_dataset(cli, tmp_path, monkeypatch):
     # I point the command at a directory holding an unreadable dataset and expect the identifiable load failure plus exit code 1, never a traceback.
     from identity_generator import main as main_module
 
-    (tmp_path / "es_ES.json").write_text("{not json", encoding="utf-8")
-    monkeypatch.setattr(main_module, "DATASETS_DIR", tmp_path)
-    monkeypatch.setattr(sys, "argv", ["identity-generator", "--check-datasets"])
-    with pytest.raises(SystemExit) as excinfo:
-        main_module.main()
-    assert excinfo.value.code == 1
-    output = capsys.readouterr().out
-    assert "unreadable dataset" in output
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "es_ES.json").write_text("{not json", encoding="utf-8")
+    monkeypatch.setattr(main_module, "DATASETS_DIR", broken)
+    result = cli("--check-datasets")
+    assert result.returncode == 1
+    assert "unreadable dataset" in result.stdout
 
 
 def test_check_datasets_lists_locales_without_a_dataset(
-    tmp_path, monkeypatch, capsys
+    cli, tmp_path, monkeypatch
 ):
     # I keep the locales that fall back to Faker visible but clearly informational, so a missing dataset is never mistaken for a broken one.
     from identity_generator import main as main_module
 
-    (tmp_path / "es_ES.json").write_text("{not json", encoding="utf-8")
-    monkeypatch.setattr(main_module, "DATASETS_DIR", tmp_path)
-    monkeypatch.setattr(sys, "argv", ["identity-generator", "--check-datasets"])
-    with pytest.raises(SystemExit):
-        main_module.main()
-    output = capsys.readouterr().out
-    assert "Faker fallback" in output
-    assert "de_DE" in output
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "es_ES.json").write_text("{not json", encoding="utf-8")
+    monkeypatch.setattr(main_module, "DATASETS_DIR", broken)
+    result = cli("--check-datasets")
+    assert "Faker fallback" in result.stdout
+    assert "de_DE" in result.stdout
 
 
 def test_sqlite_export_writes_a_queryable_database_in_the_working_directory(
-    tmp_path, monkeypatch
+    cli, tmp_path
 ):
     # I run the flag through the real entry point with the working directory pointed at a temporary folder, because the exports land in the current directory and the database must open with plain SQL afterwards.
     import sqlite3
 
-    monkeypatch.chdir(tmp_path)
-    result = _run(
-        tmp_path / "h.json",
+    result = cli(
         "--email-offline",
         "--locale",
         "es_ES",
@@ -544,14 +625,12 @@ def test_sqlite_export_writes_a_queryable_database_in_the_working_directory(
 
 
 def test_parquet_export_writes_a_readable_file_in_the_working_directory(
-    tmp_path, monkeypatch
+    cli, tmp_path
 ):
     # I run the flag through the real entry point with the working directory pointed at a temporary folder, because the exports land in the current directory and the file must read back with the declared schema afterwards.
     import pyarrow.parquet as pq
 
-    monkeypatch.chdir(tmp_path)
-    result = _run(
-        tmp_path / "h.json",
+    result = cli(
         "--email-offline",
         "--locale",
         "es_ES",
@@ -566,25 +645,11 @@ def test_parquet_export_writes_a_readable_file_in_the_working_directory(
     assert row["country"] == "Espana"
 
 
-def test_parquet_export_fails_fast_before_generating(tmp_path, monkeypatch, capsys):
+def test_parquet_export_fails_fast_before_generating(cli, monkeypatch):
     # I hide pyarrow the way a base install looks to the import system and expect the friendly install hint before any generation runs, with generate_identity poisoned so reaching it would fail the test instead of silently leaving a batch behind in the history.
-    from identity_generator import main as main_module
-
-    def _poison(**_kwargs):
-        raise AssertionError(
-            "generation must not start when the requested export cannot complete"
-        )
-
-    monkeypatch.setattr(main_module, "generate_identity", _poison)
+    _poison_generate(monkeypatch)
     monkeypatch.setitem(sys.modules, "pyarrow", None)
     monkeypatch.setitem(sys.modules, "pyarrow.parquet", None)
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        ["identity-generator", "--count", "50", "--parquet", "--email-offline"],
-    )
-    with pytest.raises(SystemExit) as excinfo:
-        main_module.main()
-    assert excinfo.value.code == 1
-    output = capsys.readouterr().out
-    assert "identity-generator[parquet]" in output
+    result = cli("--count", "50", "--parquet", "--email-offline")
+    assert result.returncode == 1
+    assert "identity-generator[parquet]" in result.stdout
