@@ -5,4 +5,5 @@ hypothesis
 jsonschema
 pytest-cov
 pyarrow
+openpyxl
 tomli>=2.5.0; python_version < "3.11"

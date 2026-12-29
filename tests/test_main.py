@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import openpyxl
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -940,3 +941,344 @@ def test_parquet_export_fails_fast_before_generating(cli, monkeypatch):
     result = cli("--count", "50", "--parquet", "--email-offline")
     assert result.returncode == 1
     assert "identity-generator[parquet]" in result.stdout
+
+
+# --- --source: CSV and XLSX input ----------------------------------------------------
+
+
+def _write_source_csv(
+    tmp_path: Path, text: str, name: str = "personas.csv"
+) -> Path:
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_source_csv_generates_profiles_without_writing_history(cli, tmp_path):
+    csv_path = _write_source_csv(
+        tmp_path,
+        "Nombre,Apellido,DNI\n"
+        "Ana María,López,00123456Z\n"
+        "Bruno,Gómez,99887766X\n",
+    )
+    result = cli(
+        "--source",
+        str(csv_path),
+        "--map",
+        "first_name=Nombre",
+        "--map",
+        "last_name=Apellido",
+        "--map",
+        "national_id=DNI",
+        "--locale",
+        "es_ES",
+        "--email-offline",
+        "--jsonl",
+    )
+    assert result.returncode == 0
+    assert "[2/2]" in result.stdout
+    assert "Batch complete: 2 identities" in result.stdout
+    assert not (tmp_path / "history.json").exists()
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "identities.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert [record["first_name"] for record in records] == [
+        "Ana María",
+        "Bruno",
+    ]
+    assert [record["national_id"] for record in records] == [
+        "00123456Z",
+        "99887766X",
+    ]
+    assert [record["full_name"] for record in records] == [
+        "Ana María López",
+        "Bruno Gómez",
+    ]
+    assert all(
+        record["email_provider"] == "offline" for record in records
+    )
+
+
+def test_source_row_prints_full_profile_and_exports_json(cli, tmp_path):
+    csv_path = _write_source_csv(
+        tmp_path,
+        "Nombre,DNI\nAna,00123456Z\nBruno,99887766X\n",
+    )
+    result = cli(
+        "--source",
+        str(csv_path),
+        "--map",
+        "first_name=Nombre",
+        "--map",
+        "national_id=DNI",
+        "--row",
+        "2",
+        "--email-offline",
+        "--json",
+    )
+    assert result.returncode == 0
+    assert "IDENTITY" in result.stdout
+    files = list(tmp_path.glob("*_identity.json"))
+    assert len(files) == 1
+    payload = json.loads(files[0].read_text(encoding="utf-8"))
+    assert payload["first_name"] == "Bruno"
+    assert payload["national_id"] == "99887766X"
+    assert not (tmp_path / "history.json").exists()
+
+
+def test_source_offset_and_count_select_rows(cli, tmp_path):
+    csv_path = _write_source_csv(
+        tmp_path, "Nombre\nUno\nDos\nTres\n"
+    )
+    result = cli(
+        "--source",
+        str(csv_path),
+        "--map",
+        "first_name=Nombre",
+        "--offset",
+        "1",
+        "--count",
+        "2",
+        "--email-offline",
+        "--jsonl",
+    )
+    assert result.returncode == 0
+    assert "[2/2]" in result.stdout
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "identities.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert [record["first_name"] for record in records] == ["Dos", "Tres"]
+
+
+def test_source_inspect_prints_json_report_without_generating(
+    cli, tmp_path, monkeypatch
+):
+    csv_path = _write_source_csv(
+        tmp_path,
+        "Nombre,Sexo\nAna,female\nLuis,male\n",
+    )
+    _poison_generate(monkeypatch)
+    result = cli("--source", str(csv_path), "--inspect-source")
+    assert result.returncode == 0
+    report = json.loads(result.stdout)
+    assert report["valid"] is True
+    assert report["row_count"] == 2
+    assert report["format"] == "csv"
+    assert not (tmp_path / "history.json").exists()
+
+
+def test_source_inspect_with_map_reports_failing_rows(cli, tmp_path):
+    csv_path = _write_source_csv(
+        tmp_path, "Nombre,Sexo\nAna,female\nLuis,X\n"
+    )
+    result = cli(
+        "--source",
+        str(csv_path),
+        "--inspect-source",
+        "--map",
+        "gender=Sexo",
+    )
+    assert result.returncode == 1
+    report = json.loads(result.stdout)
+    assert report["valid"] is False
+    assert report["issues"][0]["row"] == 2
+    assert report["issues"][0]["field"] == "gender"
+
+
+def test_source_inspect_rejects_bad_mappings(cli, tmp_path):
+    csv_path = _write_source_csv(tmp_path, "Nombre\nAna\n")
+    bad_field = cli(
+        "--source", str(csv_path), "--inspect-source", "--map", "bogus=Nombre"
+    )
+    assert bad_field.returncode == 2
+    assert "Unknown field in --map" in bad_field.stderr
+    bad_column = cli(
+        "--source",
+        str(csv_path),
+        "--inspect-source",
+        "--map",
+        "first_name=Apellido",
+    )
+    assert bad_column.returncode == 2
+    assert "Available columns: Nombre" in bad_column.stderr
+
+
+def test_source_xlsx_cli_reads_the_selected_sheet(cli, tmp_path):
+    workbook = openpyxl.Workbook()
+    clientes = workbook.active
+    clientes.title = "Clientes"
+    clientes.append(["Nombre"])
+    clientes.append(["Ana"])
+    otra = workbook.create_sheet(title="Otra")
+    otra.append(["X"])
+    otra.append(["Y"])
+    path = tmp_path / "clientes.xlsx"
+    workbook.save(path)
+    workbook.close()
+    result = cli(
+        "--source",
+        str(path),
+        "--sheet",
+        "Clientes",
+        "--map",
+        "first_name=Nombre",
+        "--row",
+        "1",
+        "--email-offline",
+        "--jsonl",
+    )
+    assert result.returncode == 0
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "identities.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert records[0]["first_name"] == "Ana"
+
+
+def test_source_xlsx_without_openpyxl_fails_fast_with_hint(
+    cli, tmp_path, monkeypatch
+):
+    path = tmp_path / "book.xlsx"
+    path.write_bytes(b"x")
+    monkeypatch.setitem(sys.modules, "openpyxl", None)
+    result = cli("--source", str(path), "--inspect-source")
+    assert result.returncode == 1
+    assert "identity-generator[xlsx]" in result.stdout
+
+
+def test_source_seed_reproduces_the_selected_row_across_invocations(
+    cli, tmp_path
+):
+    csv_path = _write_source_csv(
+        tmp_path,
+        "Nombre,Apellido\nAna,López\nBruno,Gómez\n",
+    )
+    common = [
+        "--source",
+        str(csv_path),
+        "--map",
+        "first_name=Nombre",
+        "--map",
+        "last_name=Apellido",
+        "--email-offline",
+        "--seed",
+        "7",
+    ]
+    first = cli(*common, "--row", "2")
+    second = cli(*common, "--row", "2")
+    assert first.returncode == 0 and second.returncode == 0
+    assert _profile(first) == _profile(second)
+    other = cli(*common, "--offset", "0", "--count", "1")
+    assert _profile(first) != _profile(other)
+
+
+def test_email_domain_flag_builds_custom_addresses_without_network(
+    cli, tmp_path
+):
+    result = cli("--email-domain", "mail.example.com", "--locale", "en_US")
+    assert result.returncode == 0
+    entries = json.loads((tmp_path / "history.json").read_text(encoding="utf-8"))
+    assert entries[0]["email"].endswith("@mail.example.com")
+    assert entries[0]["email_provider"] == "custom"
+    assert entries[0]["email_token"] is None
+
+
+def test_source_missing_file_reports_friendly_error(cli, tmp_path):
+    result = cli("--source", str(tmp_path / "missing.csv"))
+    assert result.returncode == 1
+    assert "Source file not found" in result.stdout
+    assert "Traceback" not in result.stderr
+
+
+def test_source_inspect_missing_file_reports_friendly_error(cli, tmp_path):
+    result = cli(
+        "--source", str(tmp_path / "missing.csv"), "--inspect-source"
+    )
+    assert result.returncode == 1
+    assert "Source file not found" in result.stdout
+
+
+def test_source_invalid_row_value_fails_with_row_number(cli, tmp_path):
+    csv_path = _write_source_csv(
+        tmp_path, "Nombre,Sexo\nAna,female\nLuis,X\n"
+    )
+    result = cli(
+        "--source",
+        str(csv_path),
+        "--map",
+        "first_name=Nombre",
+        "--map",
+        "gender=Sexo",
+        "--email-offline",
+    )
+    assert result.returncode == 1
+    assert "row 2: gender" in result.stdout
+
+
+def test_source_rejects_unknown_map_field_and_column(cli, tmp_path):
+    csv_path = _write_source_csv(tmp_path, "Nombre\nAna\n")
+    bad_field = cli("--source", str(csv_path), "--map", "bogus=Nombre")
+    assert bad_field.returncode == 2
+    assert "Unknown field in --map" in bad_field.stderr
+    bad_column = cli(
+        "--source", str(csv_path), "--map", "first_name=Apellido"
+    )
+    assert bad_column.returncode == 2
+    assert "Available columns: Nombre" in bad_column.stderr
+
+
+def test_source_row_conflicts_with_count_and_offset(cli, tmp_path):
+    csv_path = _write_source_csv(tmp_path, "Nombre\nAna\nLuis\n")
+    result = cli(
+        "--source",
+        str(csv_path),
+        "--map",
+        "first_name=Nombre",
+        "--row",
+        "1",
+        "--count",
+        "1",
+    )
+    assert result.returncode == 2
+    assert "--row cannot be combined with --count or --offset" in result.stderr
+
+
+def test_source_invalid_row_and_offset_values(cli, tmp_path):
+    csv_path = _write_source_csv(tmp_path, "Nombre\nAna\n")
+    row_zero = cli("--source", str(csv_path), "--row", "0")
+    assert row_zero.returncode == 2
+    assert "--row must be at least 1" in row_zero.stderr
+    negative = cli("--source", str(csv_path), "--offset", "-1")
+    assert negative.returncode == 2
+    assert "--offset cannot be negative" in negative.stderr
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--map", "first_name=Nombre"], "--map requires --source"),
+        (["--row", "1"], "--row requires --source"),
+        (["--offset", "0"], "--offset requires --source"),
+        (["--sheet", "S"], "--sheet requires --source"),
+        (["--delimiter", ","], "--delimiter requires --source"),
+        (["--inspect-source"], "--inspect-source requires --source"),
+    ],
+)
+def test_source_flags_require_source(cli, args, message):
+    result = cli(*args)
+    assert result.returncode == 2
+    assert message in result.stderr
+
+
+def test_invalid_email_domain_is_rejected(cli):
+    result = cli("--email-domain", "not a domain", "--email-offline")
+    assert result.returncode == 2
+    assert "--email-domain must be a valid domain name" in result.stderr

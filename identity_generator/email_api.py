@@ -247,6 +247,11 @@ def _custom_email(local: str, domains: list[str]) -> str:
     return f"{local}.{suffix}@{random.choice(domains)}"
 
 
+def email_on_domain(first_name: str, last_name: str, domain: str) -> str:
+    # I build a catch-all address on one explicit domain from the identity names, using the same numeric suffix rule as domains.json so the address stays readable and unlikely to repeat without touching the network.
+    return _custom_email(_local_part(first_name, last_name), [domain])
+
+
 def load_api_keys() -> dict:
     # I read the stored API keys, giving back an empty dict on any error, and I expect the {"tempmail": "tm.1234567890.secret"} format while backing a corrupted file up and reporting it so a key is never lost silently, the same protection the usage counters enjoy.
     if not KEYS_FILE.exists():

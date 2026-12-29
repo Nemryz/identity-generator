@@ -17,7 +17,7 @@ from faker.config import AVAILABLE_LOCALES
 
 from identity_generator import history as hist
 from identity_generator.applog import get_logger
-from identity_generator.email_api import get_temp_email
+from identity_generator.email_api import email_on_domain, get_temp_email
 
 logger = get_logger("generator")
 
@@ -64,6 +64,27 @@ LOCALE_COUNTRY_MAP = {
 DEFAULT_LOCALES = ["es_ES", "es_MX", "en_US"]
 _VOWELS = set("aeiou")
 _VALID_GENDERS = ("male", "female")
+# The identity fields an external source may pin, in the order the public contract documents them; everything else (age, id, created_at, email token and provider) is derived.
+PRESET_FIELDS = (
+    "locale",
+    "gender",
+    "first_name",
+    "last_name",
+    "full_name",
+    "date_of_birth",
+    "address",
+    "city",
+    "postcode",
+    "country",
+    "national_id",
+    "passport_number",
+    "phone",
+    "occupation",
+    "email",
+    "username",
+    "nickname",
+    "password",
+)
 _PASSWORD_LENGTH = 16
 _PASSWORD_LOWER = "abcdefghijkmnopqrstuvwxyz"
 _PASSWORD_UPPER = "ABCDEFGHJKMNPQRSTUVWXYZ"
@@ -253,8 +274,22 @@ def generate_identity(
     gender: str | None = None,
     min_age: int = 18,
     max_age: int = 60,
+    email_domain: str | None = None,
+    overrides: dict[str, str] | None = None,
 ) -> dict:
-    # I generate one synthetic identity and return a dict with all the profile fields plus metadata (id, created_at, locale): when locale is None I pick a random entry from DEFAULT_LOCALES, email_usable=False asks for a plausible email without a real inbox (no network calls), reuse=True copies the most recent usable inbox from history instead of creating one (no network calls, no provider usage recorded), email_provider either walks the automatic chain ("auto") or pins the inbox creation to a single provider, gender pins the gendered first name and draws one at random when None, and min_age and max_age bound the inclusive age window of the birth date, defaulting to the original 18 to 60 range.
+    # I generate one synthetic identity and return a dict with all the profile fields plus metadata (id, created_at, locale): when locale is None I pick a random entry from DEFAULT_LOCALES, email_usable=False asks for a plausible email without a real inbox (no network calls), reuse=True copies the most recent usable inbox from history instead of creating one (no network calls, no provider usage recorded), email_provider either walks the automatic chain ("auto") or pins the inbox creation to a single provider, gender pins the gendered first name and draws one at random when None, min_age and max_age bound the inclusive age window of the birth date, email_domain builds a custom catch-all address on that domain without the network, and overrides pins any field in PRESET_FIELDS verbatim while the derived fields (full name, age, username, nickname, email local part and national id) are computed from those pinned values so the profile stays coherent with its source.
+    preset: dict[str, str] = dict(overrides or {})
+    unknown = sorted(set(preset) - set(PRESET_FIELDS))
+    if unknown:
+        raise ValueError(
+            f"Unknown override field(s): {', '.join(unknown)}."
+        )
+    if "locale" in preset:
+        locale = preset["locale"]
+        if not is_supported_locale(locale):
+            raise ValueError(f"Unknown locale: {locale!r}.")
+    if gender is None and "gender" in preset:
+        gender = preset["gender"]
     if gender is not None and gender not in _VALID_GENDERS:
         raise ValueError(
             f"Unknown gender: {gender!r} (expected male or female)."
@@ -270,9 +305,29 @@ def generate_identity(
     fake = Faker(locale)
     if gender is None:
         gender = random.choice(_VALID_GENDERS)
-    first = _get_first_name(fake, gender)
-    last = fake.last_name()
-    dob = fake.date_of_birth(minimum_age=min_age, maximum_age=max_age)
+    if "first_name" in preset:
+        first = preset["first_name"]
+    else:
+        first = _get_first_name(fake, gender)
+    if "last_name" in preset:
+        last = preset["last_name"]
+    else:
+        last = fake.last_name()
+    if "date_of_birth" in preset:
+        try:
+            dob = date.fromisoformat(preset["date_of_birth"])
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid date_of_birth: {preset['date_of_birth']!r} "
+                "(expected YYYY-MM-DD)."
+            ) from exc
+        if dob > datetime.now(timezone.utc).date():
+            raise ValueError(
+                f"Invalid date_of_birth: {preset['date_of_birth']!r} "
+                "is in the future."
+            )
+    else:
+        dob = fake.date_of_birth(minimum_age=min_age, maximum_age=max_age)
 
     dataset = _load_address_dataset(locale)
     if dataset is not None:
@@ -286,15 +341,27 @@ def generate_identity(
         city_name = _safe(fake.city)
         postcode = _safe(fake.postcode)
 
-    email_info = None
-    if reuse:
-        email_info = hist.find_usable_email()
+    if "email" in preset:
+        email_address = preset["email"]
+        email_token: str | None = None
+        email_provider_value: str | None = None
+    elif email_domain:
+        email_address = email_on_domain(first, last, email_domain)
+        email_token = None
+        email_provider_value = "custom"
+    else:
+        email_info: dict[str, Any] | None = None
+        if reuse:
+            email_info = hist.find_usable_email()
+            if email_info is None:
+                logger.info("no previous reusable inbox - creating a new one")
         if email_info is None:
-            logger.info("no previous reusable inbox - creating a new one")
-    if email_info is None:
-        email_info = get_temp_email(
-            first, last, usable=email_usable, provider=email_provider
-        )
+            email_info = get_temp_email(
+                first, last, usable=email_usable, provider=email_provider
+            )
+        email_address = email_info["email"]
+        email_token = email_info["token"]
+        email_provider_value = email_info.get("provider")
     return {
         "id": str(uuid.uuid4()),
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -302,23 +369,51 @@ def generate_identity(
         "gender": gender,
         "first_name": first,
         "last_name": last,
-        "full_name": f"{first} {last}",
+        "full_name": preset.get("full_name", f"{first} {last}"),
         "date_of_birth": dob.isoformat(),
         "age": _calculate_age(dob),
-        "address": address,
-        "city": city_name,
-        "postcode": postcode,
-        "country": LOCALE_COUNTRY_MAP.get(locale, locale),
-        "national_id": _national_id(locale, fake, dob),
-        "passport_number": _passport_number(locale),
-        "phone": _safe(fake.phone_number),
-        "occupation": _safe(fake.job),
-        "email": email_info["email"],
-        "email_token": email_info["token"],
-        "email_provider": email_info.get("provider"),
-        "username": _build_username(first, dob.year),
-        "nickname": _build_nickname(first, locale),
-        "password": _build_password(),
+        "address": preset.get("address", address),
+        "city": preset.get("city", city_name),
+        "postcode": preset.get("postcode", postcode),
+        "country": preset.get("country", LOCALE_COUNTRY_MAP.get(locale, locale)),
+        "national_id": (
+            preset["national_id"]
+            if "national_id" in preset
+            else _national_id(locale, fake, dob)
+        ),
+        "passport_number": (
+            preset["passport_number"]
+            if "passport_number" in preset
+            else _passport_number(locale)
+        ),
+        "phone": (
+            preset["phone"]
+            if "phone" in preset
+            else _safe(fake.phone_number)
+        ),
+        "occupation": (
+            preset["occupation"]
+            if "occupation" in preset
+            else _safe(fake.job)
+        ),
+        "email": email_address,
+        "email_token": email_token,
+        "email_provider": email_provider_value,
+        "username": (
+            preset["username"]
+            if "username" in preset
+            else _build_username(first, dob.year)
+        ),
+        "nickname": (
+            preset["nickname"]
+            if "nickname" in preset
+            else _build_nickname(first, locale)
+        ),
+        "password": (
+            preset["password"]
+            if "password" in preset
+            else _build_password()
+        ),
     }
 
 

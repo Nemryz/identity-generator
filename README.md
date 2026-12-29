@@ -3,7 +3,7 @@
 [![CI](https://github.com/Nemryz/identity-generator/actions/workflows/ci.yml/badge.svg)](https://github.com/Nemryz/identity-generator/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-636%20passed-brightgreen.svg)](tests)
+[![Tests](https://img.shields.io/badge/tests-705%20passed-brightgreen.svg)](tests)
 
 A command-line tool that produces complete, self-consistent synthetic identities. Every field in a generated profile (name, address, phone, postcode) belongs to the same country and language, so the data reads as coherent rather than a random mix of regional formats. Profiles are saved to a local history file and can be exported as JSON or CSV, or copied to the clipboard.
 
@@ -120,6 +120,10 @@ Generate a plausible email without a real inbox (no network calls):
 
     python -X utf8 main.py --email-offline
 
+Build emails on one explicit catch-all domain without the network (provider custom, no token):
+
+    python -X utf8 main.py --email-domain mail.example.com --locale en_US
+
 Reuse the most recent usable inbox instead of creating a new one:
 
     python -X utf8 main.py --reuse
@@ -192,6 +196,21 @@ Pin the gender and narrow the age window the birth date is drawn from:
     python -X utf8 main.py --gender female --min-age 25 --max-age 35
 
 The gender defaults to a random choice between male and female, and the birth date lands between 18 and 60 years old unless --min-age and --max-age say otherwise. --count must be at least 1.
+
+Generate identities from the rows of a CSV or XLSX table of real data, mapping its columns to identity fields:
+
+    python -X utf8 main.py --source clientes.xlsx --sheet Clientes --map first_name=Nombre --map last_name=Apellido --map national_id=DNI --email-domain mail.example.com --jsonl
+
+Columns are read as text (outer whitespace trimmed, accents, case and leading zeros preserved) and every unmapped field is generated around the sourced values, so the full name, age, username, nickname and email local part stay coherent with the row. Source mode never writes history.json. CSV delimiters (comma, semicolon, tab) are auto-detected and --delimiter forces one. XLSX needs the optional extra pip install identity-generator[xlsx] and the legacy .xls format must be converted to .xlsx or CSV first.
+
+Inspect a source before generating to see its columns, fill counts, inferred types and issues without writing anything (add --map to validate the mapped rows too):
+
+    python -X utf8 main.py --source clientes.xlsx --inspect-source
+
+Choose one data row with --row N or a slice with --offset N --count N, and pin a deterministic profile per row with --seed N (each row is seeded from the base seed and its absolute data row number):
+
+    python -X utf8 main.py --source clientes.csv --map first_name=Nombre --row 12 --json
+    python -X utf8 main.py --source clientes.csv --map first_name=Nombre --offset 0 --count 100 --seed 7 --sqlite
 
 The -X utf8 flag is required on Windows to ensure special characters render correctly in the terminal. On Linux and macOS it is optional.
 
@@ -332,7 +351,7 @@ Exports go somewhere different on purpose: `identities.csv`, `identities.jsonl`,
 
 ## History
 
-Each generated identity is automatically appended to history.json in the per-user data directory, unless --no-history is passed. The file is created on first use and there is no automatic limit on the number of entries.
+Each generated identity is automatically appended to history.json in the per-user data directory, unless --no-history is passed or the identities come from --source, which never writes history.json. The file is created on first use and there is no automatic limit on the number of entries.
 
 Writes take an exclusive lock file created with O_EXCL, which the operating system guarantees atomically across processes, so two parallel CLI runs cannot lose entries (verified by a two-process test). Saves are atomic too (a uniquely named temporary sibling renamed into place), so an interrupted write never leaves a truncated history and a failed save cleans up its staging file. If the file is corrupted it is backed up to history.corrupt.<timestamp>.bak and the error is logged instead of being silently destroyed. Every user-facing message, error and log line is written in English, matching the rest of the tool.
 
@@ -340,7 +359,7 @@ Writes take an exclusive lock file created with O_EXCL, which the operating syst
 
 ## Testing
 
-The project ships a fully automated test suite written with pytest, whose default run collects 636 tests across 18 modules plus a separate network suite of 3 tests that only runs when you ask for it, and every number below is exactly what pytest reports when it collects the file:
+The project ships a fully automated test suite written with pytest, whose default run collects 705 tests across 19 modules plus a separate network suite of 3 tests that only runs when you ask for it, and every number below is exactly what pytest reports when it collects the file:
 
     tests/test_generator.py  101 tests   identity fields, names, passwords, locale capabilities
     tests/test_datasets.py    66 tests   address dataset schema and quality
@@ -351,7 +370,7 @@ The project ships a fully automated test suite written with pytest, whose defaul
     tests/test_email_api.py   85 tests   provider chain, rate limits, tokens and API keys
     tests/test_email_resilience.py  8 tests   provider failures, rate limits and corrupted state
     tests/test_history.py     35 tests   persistence, locking, concurrency
-    tests/test_main.py        67 tests   command-line flags, seeded reproducibility, table output
+    tests/test_main.py        90 tests   command-line flags, seeded reproducibility, table output
     tests/test_exporter.py    21 tests   JSON, CSV, JSONL, SQLite, schema and clipboard exports
     tests/test_export_sqlite.py  11 tests   the SQLite export itself, queried back with real SQL
     tests/test_export_parquet.py  13 tests   the Parquet export itself, read back through pyarrow
@@ -359,7 +378,8 @@ The project ships a fully automated test suite written with pytest, whose defaul
     tests/test_schema.py      41 tests   the JSON Schema contract and its drift guards
     tests/test_paths.py       12 tests   user data dir resolution, env overrides, legacy migration
     tests/test_applog.py       3 tests   shared logger wiring and idempotency
-    tests/test_repo_integrity.py 47 tests   the repo itself: compilation, dependencies, packaging metadata, README claims
+    tests/test_repo_integrity.py 50 tests   the repo itself: compilation, dependencies, packaging metadata, README claims
+    tests/test_source.py      43 tests   CSV and XLSX sources: reading, inspection, mapping and preset profiles
     tests/test_network.py      3 tests   real provider contracts against tempmail.lol, mail.tm and guerrillamail, excluded from the default runs (see The network suite)
 
 Run the whole suite with:
@@ -420,7 +440,7 @@ identity_generator/applog.py
 
 identity_generator/generator.py
 
-    Contains the generate_identity function, which creates a Faker instance for the chosen locale and uses it to produce every regional field. Helper functions handle gendered first names, ASCII-safe username construction, syllable-based nickname derivation, safe calls to Faker providers that may not exist for every locale, and NIST-aligned password generation (16 characters, guaranteed character classes, no ambiguous glyphs) via the operating system secure random source, which the seeded random module replaces when a seed is active.
+    Contains the generate_identity function, which creates a Faker instance for the chosen locale and uses it to produce every regional field, and also accepts pinned overrides and an explicit email_domain so sourced values keep the derived fields (full name, age, username, nickname and email local part) coherent. Helper functions handle gendered first names, ASCII-safe username construction, syllable-based nickname derivation, safe calls to Faker providers that may not exist for every locale, and NIST-aligned password generation (16 characters, guaranteed character classes, no ambiguous glyphs) via the operating system secure random source, which the seeded random module replaces when a seed is active.
 
 identity_generator/describe.py
 
@@ -446,6 +466,10 @@ identity_generator/schema.py
 
     JSON Schema (draft 2020-12) of the identity object, printed by --schema and written to identity.schema.json when combined with --json. It describes every field with its type, nullability and format, and encodes the password guarantees (four character classes, no ambiguous glyphs). email_token is the single optional field, which is what lets the JSON export and the JSONL records validate against this same schema. The test suite validates generated identities against it so the schema can never drift from the code.
 
+identity_generator/source.py
+
+    Reads external CSV and XLSX tables for --source mode. CSV uses only the standard library (utf-8-sig, delimiter auto-detected among comma, semicolon and tab, --delimiter to force one) while XLSX rides on the optional openpyxl extra through a lazy import with the exact install hint. read_source returns the stripped headers and fitted rows, inspect_source builds the ephemeral JSON report (format, sheets, per-column fill and type counts, issues and the resolved mapping, nothing written to disk), and profiles_from_table / profiles_from_source turn each mapped row into generator presets with a stable per-row seed, so the derived full name, age, username, nickname and email local part stay coherent with the sourced values while unmapped fields are generated as usual.
+
 tools/build_datasets.py
 
     One-time offline script that builds the address datasets in identity_generator/data/addresses/ from GeoNames and OpenStreetMap data (see Data sources). Caches downloads in the system temp directory, retries across Overpass mirrors, and learns the zip-admin to cities-admin1 mapping so postal codes match the right region. Its parsing, matching and filtering helpers are exercised offline by tests/test_build_datasets.py against synthetic zip tables and Overpass-shaped payloads, so a regression in the builder is caught without touching the network. The datasets are committed to the repository, so the script only needs to run when a refresh is wanted.
@@ -460,7 +484,7 @@ tests/
 
 requirements.txt
 
-    Runtime dependencies: faker, requests, pyperclip, colorama. requirements-dev.txt adds the test tooling (pytest, hypothesis, jsonschema, pyarrow for the parquet tests) and is only needed when running the suite. Both are kept in sync with pyproject.toml by a test, so they can never drift from what the package actually declares.
+    Runtime dependencies: faker, requests, pyperclip, colorama. requirements-dev.txt adds the test tooling (pytest, hypothesis, jsonschema, pyarrow for the parquet tests, openpyxl for the xlsx source tests) and is only needed when running the suite. Both are kept in sync with pyproject.toml by a test, so they can never drift from what the package actually declares.
 
 pyproject.toml
 

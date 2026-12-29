@@ -2,12 +2,14 @@
 
 import argparse
 import json
+import re
 import sys
 import time
+from pathlib import Path
 
 from colorama import Fore, Style, init
 
-from identity_generator import dataset_check, describe, email_api, exporter
+from identity_generator import dataset_check, describe, email_api, exporter, source
 from identity_generator import history as hist
 from identity_generator.applog import setup_logging
 from identity_generator.generator import (
@@ -278,11 +280,81 @@ def _build_parser() -> argparse.ArgumentParser:
         "--count",
         type=int,
         metavar="N",
-        default=1,
+        default=None,
         help=(
-            "Generate N identities in one run (at least 1). Batch mode "
-            "prints one compact line per identity instead of the full "
-            "profile."
+            "Generate N identities in one run (at least 1; default 1). With "
+            "--source it limits the number of source rows to emit and "
+            "defaults to every remaining row. Batch mode prints one compact "
+            "line per identity instead of the full profile."
+        ),
+    )
+    parser.add_argument(
+        "--source",
+        metavar="PATH",
+        default=None,
+        help=(
+            "Generate identities from the rows of a CSV or XLSX file instead "
+            "of random profiles, mapping columns with --map. Source mode "
+            "never writes history.json."
+        ),
+    )
+    parser.add_argument(
+        "--sheet",
+        metavar="NAME",
+        default=None,
+        help="Worksheet name for an XLSX source (default: the first sheet).",
+    )
+    parser.add_argument(
+        "--inspect-source",
+        action="store_true",
+        dest="inspect_source",
+        help=(
+            "Inspect the source file and print a JSON report (columns, fills, "
+            "types, issues, with --map validating the mapped rows) without "
+            "writing any file or generating identities."
+        ),
+    )
+    parser.add_argument(
+        "--map",
+        action="append",
+        metavar="FIELD=COLUMN",
+        default=None,
+        help=(
+            "Map an identity field to a source column (repeatable, e.g. "
+            "--map first_name=Nombre --map national_id=DNI)."
+        ),
+    )
+    parser.add_argument(
+        "--row",
+        type=int,
+        metavar="N",
+        default=None,
+        help="With --source, generate only the 1-based data row N.",
+    )
+    parser.add_argument(
+        "--offset",
+        type=int,
+        metavar="N",
+        default=None,
+        help="With --source, skip the first N data rows.",
+    )
+    parser.add_argument(
+        "--delimiter",
+        metavar="CHAR",
+        default=None,
+        help=(
+            "With a CSV source, force the field delimiter instead of "
+            "auto-detecting comma, semicolon or tab."
+        ),
+    )
+    parser.add_argument(
+        "--email-domain",
+        metavar="DOMAIN",
+        default=None,
+        help=(
+            "Build every generated email as <name><suffix>@DOMAIN (provider "
+            "custom, no network) instead of using the provider chain or "
+            "domains.json; a sourced email column wins."
         ),
     )
     parser.add_argument(
@@ -496,7 +568,7 @@ def main() -> None:
             "Run --list-locales to see the supported codes."
         )
 
-    if args.count < 1:
+    if args.count is not None and args.count < 1:
         parser.error("--count must be at least 1")
 
     if args.min_age < 0 or args.max_age < args.min_age:
@@ -506,6 +578,36 @@ def main() -> None:
 
     if args.history and args.delete:
         parser.error("--history and --delete are mutually exclusive")
+
+    if not args.source:
+        if args.map:
+            parser.error("--map requires --source")
+        if args.row is not None:
+            parser.error("--row requires --source")
+        if args.offset is not None:
+            parser.error("--offset requires --source")
+        if args.sheet is not None:
+            parser.error("--sheet requires --source")
+        if args.delimiter is not None:
+            parser.error("--delimiter requires --source")
+        if args.inspect_source:
+            parser.error("--inspect-source requires --source")
+    else:
+        if args.row is not None and (
+            args.count is not None or args.offset is not None
+        ):
+            parser.error("--row cannot be combined with --count or --offset")
+        if args.row is not None and args.row < 1:
+            parser.error("--row must be at least 1")
+        if args.offset is not None and args.offset < 0:
+            parser.error("--offset cannot be negative")
+
+    if args.email_domain is not None and not re.fullmatch(
+        r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", args.email_domain
+    ):
+        parser.error(
+            "--email-domain must be a valid domain name like mail.example.com"
+        )
 
     if args.list_locales:
         print(Fore.GREEN + Style.BRIGHT + "\n  Supported locales:\n")
@@ -599,7 +701,7 @@ def main() -> None:
         _print_inbox(args.check_inbox)
         sys.exit(0)
 
-    # A requested export that cannot complete must refuse before the first identity exists, so a run can never leave a generated batch behind in the history without the file the user asked for, and the exports whose engine is always present (the stdlib SQLite module and the plain file writes) need no probe here.
+    # A requested export or source reader that cannot complete must refuse before the first identity exists, so a run can never leave a generated batch behind in the history without the file or read the user asked for, and the engines whose modules are always present (the stdlib SQLite module and the plain file writes) need no probe here.
     if args.parquet and not exporter.pyarrow_available():
         print(
             Fore.RED
@@ -611,39 +713,116 @@ def main() -> None:
         )
         sys.exit(1)
 
-    print(_DIM + "\n  Generating identity...\n")
-    count = args.count
-    identities = []
-    for i in range(count):
+    if (
+        args.source
+        and Path(args.source).suffix.lower() == ".xlsx"
+        and not source.xlsx_available()
+    ):
+        print(
+            Fore.RED
+            + "\n  Reading XLSX sources needs the optional dependency openpyxl, which is not installed."
+        )
+        print(
+            Fore.RED
+            + "  Install it with: pip install identity-generator[xlsx]"
+        )
+        sys.exit(1)
+
+    if args.inspect_source:
         try:
-            identity = generate_identity(
+            mapping = source.parse_mapping(args.map)
+        except source.MappingError as exc:
+            parser.error(str(exc))
+        try:
+            report = source.inspect_source(
+                Path(args.source),
+                sheet=args.sheet,
+                delimiter=args.delimiter,
+                mapping=mapping,
+            )
+        except source.MappingError as exc:
+            parser.error(str(exc))
+        except source.SourceError as exc:
+            print(Fore.RED + f"  {exc}")
+            sys.exit(1)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        sys.exit(0 if report["valid"] else 1)
+
+    print(_DIM + "\n  Generating identity...\n")
+    if args.source:
+        try:
+            mapping = source.parse_mapping(args.map)
+        except source.MappingError as exc:
+            parser.error(str(exc))
+        try:
+            identities = source.profiles_from_source(
+                Path(args.source),
+                mapping,
+                sheet=args.sheet,
+                delimiter=args.delimiter,
                 locale=args.locale,
                 email_usable=not args.email_offline,
                 reuse=args.reuse,
                 email_provider=args.email_provider,
+                email_domain=args.email_domain,
                 gender=args.gender,
                 min_age=args.min_age,
                 max_age=args.max_age,
+                seed=args.seed,
+                row=args.row,
+                offset=args.offset if args.offset is not None else 0,
+                count=args.count,
             )
-        except ValueError as exc:
+        except source.MappingError as exc:
+            parser.error(str(exc))
+        except source.SourceError as exc:
             print(Fore.RED + f"  {exc}")
             sys.exit(1)
-        identities.append(identity)
-        if count == 1:
-            print_identity(identity)
+        if len(identities) == 1:
+            print_identity(identities[0])
         else:
-            print(
-                f"  [{i + 1}/{count}] {identity['full_name']}"
-                f" — {identity['country']} — {identity['email']}"
-            )
-        if i < count - 1 and args.delay:
-            print(_DIM + f"  [throttle] waiting {args.delay}s...")
-            time.sleep(args.delay)
+            for i, identity in enumerate(identities, 1):
+                print(
+                    f"  [{i}/{len(identities)}] {identity['full_name']}"
+                    f" — {identity['country']} — {identity['email']}"
+                )
+    else:
+        count = args.count if args.count is not None else 1
+        identities = []
+        for i in range(count):
+            try:
+                identity = generate_identity(
+                    locale=args.locale,
+                    email_usable=not args.email_offline,
+                    reuse=args.reuse,
+                    email_provider=args.email_provider,
+                    gender=args.gender,
+                    min_age=args.min_age,
+                    max_age=args.max_age,
+                    email_domain=args.email_domain,
+                )
+            except ValueError as exc:
+                print(Fore.RED + f"  {exc}")
+                sys.exit(1)
+            identities.append(identity)
+            if count == 1:
+                print_identity(identity)
+            else:
+                print(
+                    f"  [{i + 1}/{count}] {identity['full_name']}"
+                    f" — {identity['country']} — {identity['email']}"
+                )
+            if i < count - 1 and args.delay:
+                print(_DIM + f"  [throttle] waiting {args.delay}s...")
+                time.sleep(args.delay)
 
-    if not args.no_history:
+    if not args.no_history and not args.source:
         hist.append_many(identities)
-    if count > 1:
-        print(Fore.GREEN + f"\n  Batch complete: {count} identities")
+    if len(identities) > 1:
+        print(
+            Fore.GREEN
+            + f"\n  Batch complete: {len(identities)} identities"
+        )
 
     if args.export_json:
         for identity in identities:
@@ -673,7 +852,7 @@ def main() -> None:
         except Exception as exc:  # noqa: BLE001 - pyperclip raises various types depending on OS
             print(Fore.RED + f"\n  Clipboard unavailable: {exc}")
 
-    if count == 1 and args.delay:
+    if len(identities) == 1 and args.delay:
         print(_DIM + f"\n  [throttle] waiting {args.delay}s...")
         time.sleep(args.delay)
 

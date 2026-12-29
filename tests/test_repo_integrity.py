@@ -22,6 +22,7 @@ SOURCE_FILES = [
     "identity_generator/main.py",
     "identity_generator/paths.py",
     "identity_generator/schema.py",
+    "identity_generator/source.py",
     "main.py",
     "tools/build_datasets.py",
 ]
@@ -58,13 +59,14 @@ LOCAL_MODULES = {
     "main",
     "paths",
     "schema",
+    "source",
 }
 
 # Modules imported lazily inside a function because they are optional at
 # runtime and declared as extras, so they belong neither in requirements.txt
 # nor in the runtime dependency failure list, and a dedicated test keeps the
 # extra that declares them honest.
-OPTIONAL_RUNTIME_IMPORTS = {"pyarrow"}
+OPTIONAL_RUNTIME_IMPORTS = {"openpyxl", "pyarrow"}
 
 
 def _all_python_files() -> list[Path]:
@@ -268,6 +270,13 @@ def test_parquet_extra_declares_pyarrow():
     extras = _pyproject()["project"]["optional-dependencies"]
     assert "pyarrow" in extras["parquet"]
     assert "pyarrow" in _declared("requirements-dev.txt")
+
+
+def test_xlsx_extra_declares_openpyxl():
+    # I keep the optional xlsx extra honest too, so the install hint the source reader prints when openpyxl is missing points at an extra that actually exists, and the development environment runs the real workbook tests.
+    extras = _pyproject()["project"]["optional-dependencies"]
+    assert "openpyxl" in extras["xlsx"]
+    assert "openpyxl" in _declared("requirements-dev.txt")
 
 
 def test_pyproject_requires_the_python_the_ci_tests():

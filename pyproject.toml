@@ -56,11 +56,15 @@ dev = [
     # so the development environment installs it even though the package
     # itself does not require it.
     "pyarrow",
+    # The XLSX source tests read real workbooks through the optional xlsx
+    # engine, so the development environment installs it too.
+    "openpyxl",
     # tomllib only joined the standard library in 3.11, and the suite reads
     # pyproject.toml to check the metadata against this file.
     "tomli>=2.5.0; python_version < '3.11'",
 ]
 parquet = ["pyarrow"]
+xlsx = ["openpyxl"]
 
 [project.scripts]
 identity-generator = "identity_generator.main:main"
