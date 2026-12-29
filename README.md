@@ -3,7 +3,7 @@
 [![CI](https://github.com/Nemryz/identity-generator/actions/workflows/ci.yml/badge.svg)](https://github.com/Nemryz/identity-generator/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-525%20passed-brightgreen.svg)](tests)
+[![Tests](https://img.shields.io/badge/tests-533%20passed-brightgreen.svg)](tests)
 
 A command-line tool that produces complete, self-consistent synthetic identities. Every field in a generated profile (name, address, phone, postcode) belongs to the same country and language, so the data reads as coherent rather than a random mix of regional formats. Profiles are saved to a local history file and can be exported as JSON or CSV, or copied to the clipboard.
 
@@ -175,6 +175,12 @@ Reproduce the same identity on every run with a seed:
 
 The seed covers the whole profile (name, date of birth, address, national ID, passport, username, nickname and password). Two things stay out of it: the email address when it comes from a live provider (pair the seed with --email-offline and the address repeats as well, making the run fully reproducible) and the id and created_at metadata, which are always unique so history entries never collide. In batch mode the whole sequence is reproducible, and the identities inside one run are still different from each other.
 
+Pin the gender and narrow the age window the birth date is drawn from:
+
+    python -X utf8 main.py --gender female --min-age 25 --max-age 35
+
+The gender defaults to a random choice between male and female, and the birth date lands between 18 and 60 years old unless --min-age and --max-age say otherwise. --count must be at least 1.
+
 The -X utf8 flag is required on Windows to ensure special characters render correctly in the terminal. On Linux and macOS it is optional.
 
 ## Supported locales (selection)
@@ -320,9 +326,9 @@ Writes take an exclusive lock file created with O_EXCL, which the operating syst
 
 ## Testing
 
-The project ships a fully automated test suite written with pytest, whose default run collects 525 tests across 17 modules plus a separate network suite of 3 tests that only runs when you ask for it, and every number below is exactly what pytest reports when it collects the file:
+The project ships a fully automated test suite written with pytest, whose default run collects 533 tests across 17 modules plus a separate network suite of 3 tests that only runs when you ask for it, and every number below is exactly what pytest reports when it collects the file:
 
-    tests/test_generator.py   92 tests   identity fields, names, passwords, locale capabilities
+    tests/test_generator.py   96 tests   identity fields, names, passwords, locale capabilities
     tests/test_datasets.py    66 tests   address dataset schema and quality
     tests/test_dataset_check.py  22 tests   the dataset validators themselves, broken synthetic datasets and structured results
     tests/test_addresses.py   25 tests   real addresses and postcodes
@@ -330,7 +336,7 @@ The project ships a fully automated test suite written with pytest, whose defaul
     tests/test_email_api.py   67 tests   provider chain, rate limits, tokens and API keys
     tests/test_email_resilience.py  8 tests   provider failures, rate limits and corrupted state
     tests/test_history.py     23 tests   persistence, locking, concurrency
-    tests/test_main.py        38 tests   command-line flags, seeded reproducibility, table output
+    tests/test_main.py        42 tests   command-line flags, seeded reproducibility, table output
     tests/test_exporter.py    19 tests   JSON, CSV, JSONL, SQLite, schema and clipboard exports
     tests/test_export_sqlite.py  10 tests   the SQLite export itself, queried back with real SQL
     tests/test_export_parquet.py  12 tests   the Parquet export itself, read back through pyarrow

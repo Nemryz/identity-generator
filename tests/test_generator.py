@@ -222,6 +222,35 @@ def test_generated_identity_age_within_bounds(locale, monkeypatch):
         identity = generate_identity(locale=locale)
         assert 18 <= identity["age"] <= 60
 
+
+def test_generate_identity_pins_the_gender(monkeypatch):
+    monkeypatch.setattr("identity_generator.generator.get_temp_email", _fake_email)
+    for gender in ("male", "female"):
+        for _ in range(10):
+            identity = generate_identity(locale="en_US", gender=gender)
+            assert identity["gender"] == gender
+
+
+def test_generate_identity_rejects_unknown_gender(monkeypatch):
+    monkeypatch.setattr("identity_generator.generator.get_temp_email", _fake_email)
+    with pytest.raises(ValueError, match="Unknown gender"):
+        generate_identity(locale="en_US", gender="other")
+
+
+def test_generate_identity_respects_age_bounds(monkeypatch):
+    monkeypatch.setattr("identity_generator.generator.get_temp_email", _fake_email)
+    for _ in range(30):
+        identity = generate_identity(locale="en_US", min_age=25, max_age=35)
+        assert 25 <= identity["age"] <= 35
+
+
+def test_generate_identity_rejects_invalid_age_range(monkeypatch):
+    monkeypatch.setattr("identity_generator.generator.get_temp_email", _fake_email)
+    with pytest.raises(ValueError, match="Invalid age range"):
+        generate_identity(locale="en_US", min_age=40, max_age=30)
+    with pytest.raises(ValueError, match="Invalid age range"):
+        generate_identity(locale="en_US", min_age=-1, max_age=30)
+
 # --- locale_capabilities: what --list-locales shows (A4) ----------------------------
 
 

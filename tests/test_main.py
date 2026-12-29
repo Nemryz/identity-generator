@@ -184,6 +184,50 @@ def test_batch_count_writes_history_and_csv(tmp_path):
     csv_path.unlink()
 
 
+def test_gender_flag_pins_the_identity(tmp_path):
+    history_file = tmp_path / "h.json"
+    result = _run(
+        history_file,
+        "--gender",
+        "female",
+        "--email-offline",
+        "--locale",
+        "en_US",
+    )
+    assert result.returncode == 0
+    entries = json.loads(history_file.read_text(encoding="utf-8"))
+    assert entries[0]["gender"] == "female"
+
+
+def test_age_flags_bound_the_generated_age(tmp_path):
+    history_file = tmp_path / "h.json"
+    result = _run(
+        history_file,
+        "--min-age",
+        "30",
+        "--max-age",
+        "35",
+        "--email-offline",
+        "--locale",
+        "en_US",
+    )
+    assert result.returncode == 0
+    entries = json.loads(history_file.read_text(encoding="utf-8"))
+    assert 30 <= entries[0]["age"] <= 35
+
+
+def test_invalid_age_range_fails_with_friendly_error(tmp_path):
+    result = _run(tmp_path / "h.json", "--min-age", "50", "--max-age", "30")
+    assert result.returncode == 2
+    assert "--max-age must be at least --min-age" in result.stderr
+
+
+def test_count_zero_is_rejected(tmp_path):
+    result = _run(tmp_path / "h.json", "--count", "0")
+    assert result.returncode == 2
+    assert "--count must be at least 1" in result.stderr
+
+
 def test_no_history_flag_skips_history_but_still_exports(tmp_path, monkeypatch):
     # I skip the history write while still asking for the CSV export, so a seeding batch lands in the file and the history stays untouched.
     monkeypatch.chdir(tmp_path)

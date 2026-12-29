@@ -275,8 +275,9 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="N",
         default=1,
         help=(
-            "Generate N identities in one run. Batch mode prints one "
-            "compact line per identity instead of the full profile."
+            "Generate N identities in one run (at least 1). Batch mode "
+            "prints one compact line per identity instead of the full "
+            "profile."
         ),
     )
     parser.add_argument(
@@ -403,6 +404,31 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Wait SECONDS after generating (throttle for script loops).",
     )
     parser.add_argument(
+        "--gender",
+        choices=["male", "female"],
+        default=None,
+        help=(
+            "Pin the identity gender and therefore the gendered first name. "
+            "Defaults to a random choice between male and female."
+        ),
+    )
+    parser.add_argument(
+        "--min-age",
+        type=int,
+        metavar="N",
+        default=18,
+        dest="min_age",
+        help="Minimum age for the birth date (default: 18).",
+    )
+    parser.add_argument(
+        "--max-age",
+        type=int,
+        metavar="N",
+        default=60,
+        dest="max_age",
+        help="Maximum age for the birth date (default: 60).",
+    )
+    parser.add_argument(
         "--seed",
         type=int,
         metavar="N",
@@ -442,6 +468,14 @@ def main() -> None:
         parser.error(
             f"unknown locale: {args.locale!r}. "
             "Run --list-locales to see the supported codes."
+        )
+
+    if args.count < 1:
+        parser.error("--count must be at least 1")
+
+    if args.min_age < 0 or args.max_age < args.min_age:
+        parser.error(
+            "--max-age must be at least --min-age, and both must be non-negative"
         )
 
     if args.list_locales:
@@ -518,7 +552,7 @@ def main() -> None:
         sys.exit(1)
 
     print(_DIM + "\n  Generating identity...\n")
-    count = max(1, args.count)
+    count = args.count
     identities = []
     for i in range(count):
         try:
@@ -527,6 +561,9 @@ def main() -> None:
                 email_usable=not args.email_offline,
                 reuse=args.reuse,
                 email_provider=args.email_provider,
+                gender=args.gender,
+                min_age=args.min_age,
+                max_age=args.max_age,
             )
         except ValueError as exc:
             print(Fore.RED + f"  {exc}")

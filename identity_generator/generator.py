@@ -63,6 +63,7 @@ LOCALE_COUNTRY_MAP = {
 
 DEFAULT_LOCALES = ["es_ES", "es_MX", "en_US"]
 _VOWELS = set("aeiou")
+_VALID_GENDERS = ("male", "female")
 _PASSWORD_LENGTH = 16
 _PASSWORD_LOWER = "abcdefghijkmnopqrstuvwxyz"
 _PASSWORD_UPPER = "ABCDEFGHJKMNPQRSTUVWXYZ"
@@ -249,16 +250,29 @@ def generate_identity(
     email_usable: bool = True,
     reuse: bool = False,
     email_provider: str = "auto",
+    gender: str | None = None,
+    min_age: int = 18,
+    max_age: int = 60,
 ) -> dict:
-    # I generate one synthetic identity and return a dict with all the profile fields plus metadata (id, created_at, locale): when locale is None I pick a random entry from DEFAULT_LOCALES, email_usable=False asks for a plausible email without a real inbox (no network calls), reuse=True copies the most recent usable inbox from history instead of creating one (no network calls, no provider usage recorded), and email_provider either walks the automatic chain ("auto") or pins the inbox creation to a single provider.
+    # I generate one synthetic identity and return a dict with all the profile fields plus metadata (id, created_at, locale): when locale is None I pick a random entry from DEFAULT_LOCALES, email_usable=False asks for a plausible email without a real inbox (no network calls), reuse=True copies the most recent usable inbox from history instead of creating one (no network calls, no provider usage recorded), email_provider either walks the automatic chain ("auto") or pins the inbox creation to a single provider, gender pins the gendered first name and draws one at random when None, and min_age and max_age bound the inclusive age window of the birth date, defaulting to the original 18 to 60 range.
+    if gender is not None and gender not in _VALID_GENDERS:
+        raise ValueError(
+            f"Unknown gender: {gender!r} (expected male or female)."
+        )
+    if min_age < 0 or max_age < min_age:
+        raise ValueError(
+            f"Invalid age range: {min_age}-{max_age} "
+            "(ages must be non-negative and min_age no larger than max_age)."
+        )
     if locale is None:
         locale = random.choice(DEFAULT_LOCALES)
 
     fake = Faker(locale)
-    gender = random.choice(["male", "female"])
+    if gender is None:
+        gender = random.choice(_VALID_GENDERS)
     first = _get_first_name(fake, gender)
     last = fake.last_name()
-    dob = fake.date_of_birth(minimum_age=18, maximum_age=60)
+    dob = fake.date_of_birth(minimum_age=min_age, maximum_age=max_age)
 
     dataset = _load_address_dataset(locale)
     if dataset is not None:
