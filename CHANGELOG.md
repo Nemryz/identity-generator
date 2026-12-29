@@ -24,6 +24,11 @@ The version lives in `pyproject.toml`. This project does not use git tags, so a 
 - The `email_provider` schema enum now lists every provider the chain can store (custom, tempmail, mailtm, guerrilla, offline); custom was previously storable but missing from the enum.
 - The mail.tm token path validates the token shape before returning it instead of handing back whatever the endpoint sent.
 - The mypy lint step reads its settings from pyproject.toml, so plain `mypy identity_generator` is enough everywhere.
+- Every user-facing message, error and log line is in English: the `--set-key`, `--clear-key` and `--email-keys` output, the email API errors and log lines, the usage counters and the reuse fallback log used to be Spanish in an otherwise English CLI.
+
+### Fixed
+
+- The history file, the API key store and the usage counters now stage every save through a uniquely named temporary file in the same directory before the atomic replacement, so two concurrent runs can never share one fixed temporary name and a failed save removes its staging file instead of leaving it behind.
 
 ## [1.0.0] - 2026-10-10
 

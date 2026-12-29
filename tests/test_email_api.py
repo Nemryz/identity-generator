@@ -1,6 +1,8 @@
 # Tests for email_api.py: I cover the provider chain, the rate-limit counters, the tokens and the API key store.
 
 import json
+import os
+from pathlib import Path
 
 import pytest
 
@@ -520,6 +522,42 @@ def test_keys_summary_shows_free_tier_without_key(keys_file):
     summary = email_api.keys_summary()
     assert "no key" in summary
     assert str(keys_file) in summary
+
+
+def test_keys_saves_stage_through_a_unique_temp_file_per_run(keys_file, monkeypatch):
+    # I pin the anti-collision rule for the key store too, where every save stages its content in a uniquely named sibling so two runs can never share one temporary file.
+    captured = []
+    real_replace = os.replace
+
+    def _spy(src, dst):
+        captured.append(Path(src))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", _spy)
+    email_api.set_api_key("tempmail", "tm.1.a")
+    email_api.set_api_key("tempmail", "tm.2.b")
+    assert len(captured) == 2
+    assert captured[0] != captured[1]
+    assert captured[0].parent == keys_file.parent
+    assert captured[0].name.startswith("email_keys.json.tmp-")
+
+
+def test_usage_saves_stage_through_a_unique_temp_file_per_run(usage_file, monkeypatch):
+    # I pin the same protection for the usage counters, which are written on every inbox creation and every read.
+    captured = []
+    real_replace = os.replace
+
+    def _spy(src, dst):
+        captured.append(Path(src))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", _spy)
+    _record_usage("offline")
+    _record_usage("offline")
+    assert len(captured) == 2
+    assert captured[0] != captured[1]
+    assert captured[0].parent == usage_file.parent
+    assert captured[0].name.startswith("email_usage.json.tmp-")
 
 
 def test_tempmail_request_carries_authorization_header(keys_file):

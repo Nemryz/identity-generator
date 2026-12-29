@@ -7,6 +7,7 @@ import secrets
 import string
 import time
 import unicodedata
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 
@@ -327,11 +328,17 @@ def _tempmail_headers() -> dict:
 
 
 def _save_keys(keys: dict) -> None:
-    # I write the keys atomically and restrict access where supported.
+    # I write the keys atomically through a uniquely named temporary sibling and restrict access where supported.
     ensure_user_data_dir()
-    tmp = KEYS_FILE.with_name(KEYS_FILE.name + ".tmp")
-    tmp.write_text(json.dumps(keys, indent=2), encoding="utf-8")
-    os.replace(tmp, KEYS_FILE)
+    tmp = KEYS_FILE.with_name(
+        f"{KEYS_FILE.name}.tmp-{uuid.uuid4().hex}"
+    )
+    try:
+        tmp.write_text(json.dumps(keys, indent=2), encoding="utf-8")
+        os.replace(tmp, KEYS_FILE)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     _restrict_permissions(KEYS_FILE)
 
 
@@ -622,9 +629,15 @@ def _record_usage(provider: str) -> None:
         if window > 0:
             usage[provider] = [t for t in timestamps if now - t <= window]
         ensure_user_data_dir()
-        tmp = USAGE_FILE.with_name(USAGE_FILE.name + ".tmp")
-        tmp.write_text(json.dumps(usage, indent=2), encoding="utf-8")
-        os.replace(tmp, USAGE_FILE)
+        tmp = USAGE_FILE.with_name(
+            f"{USAGE_FILE.name}.tmp-{uuid.uuid4().hex}"
+        )
+        try:
+            tmp.write_text(json.dumps(usage, indent=2), encoding="utf-8")
+            os.replace(tmp, USAGE_FILE)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
     finally:
         try:
             lock.unlink()

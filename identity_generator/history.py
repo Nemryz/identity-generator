@@ -3,6 +3,7 @@
 import json
 import os
 import time
+import uuid
 from pathlib import Path
 
 from identity_generator.applog import get_logger
@@ -103,14 +104,20 @@ def _backup_corrupt() -> None:
 
 
 def _save(entries: list[dict]) -> None:
-    # I serialize the whole list to a temporary file and rename it over the real one, so readers only ever see the previous or the new content.
+    # I serialize the whole list to a uniquely named temporary file and rename it over the real one, so readers only ever see the previous or the new content and a failed or concurrent save never stages through the same fixed name.
     ensure_user_data_dir()
-    tmp = HISTORY_FILE.with_name(HISTORY_FILE.name + ".tmp")
-    tmp.write_text(
-        json.dumps(entries, ensure_ascii=False, indent=2),
-        encoding="utf-8",
+    tmp = HISTORY_FILE.with_name(
+        f"{HISTORY_FILE.name}.tmp-{uuid.uuid4().hex}"
     )
-    os.replace(tmp, HISTORY_FILE)
+    try:
+        tmp.write_text(
+            json.dumps(entries, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        os.replace(tmp, HISTORY_FILE)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     _restrict_permissions(HISTORY_FILE)
 
 

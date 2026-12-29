@@ -61,8 +61,43 @@ def test_count(history_file):
 
 def test_no_tmp_file_left_after_save(history_file):
     history.append(_identity("one"))
-    leftovers = list(history_file.parent.glob("*.tmp"))
+    leftovers = list(history_file.parent.glob("*.tmp*"))
     assert leftovers == []
+
+
+def test_save_stages_through_a_unique_temp_file_per_run(history_file, monkeypatch):
+    # I pin the anti-collision rule, where every write stages its content in a uniquely named sibling of history.json so two saves can never share one temporary file.
+    captured = []
+    real_replace = os.replace
+
+    def _spy(src, dst):
+        captured.append(Path(src))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", _spy)
+    history.append(_identity("one"))
+    history.append(_identity("two"))
+    assert len(captured) == 2
+    assert captured[0] != captured[1]
+    assert captured[0].parent == history_file.parent
+    assert captured[0].name.startswith("history.json.tmp-")
+
+
+def test_failed_replace_removes_the_temp_file_and_keeps_the_history(
+    history_file, monkeypatch
+):
+    # I break the rename so a failed save must leave the previous history intact and clean up its staging file instead of scattering leftovers.
+    history.append(_identity("one"))
+    before = history_file.read_bytes()
+
+    def _broken_replace(_src, _dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", _broken_replace)
+    with pytest.raises(OSError):
+        history.append(_identity("two"))
+    assert history_file.read_bytes() == before
+    assert list(history_file.parent.glob("*.tmp*")) == []
 
 
 def test_lock_is_released_after_append(history_file):
