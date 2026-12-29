@@ -308,7 +308,7 @@ State, secrets and the log belong to you, so they live in a per-user data direct
 
 The per-user directory is `%LOCALAPPDATA%\identity-generator` on Windows, `~/Library/Application Support/identity-generator` on macOS and `$XDG_DATA_HOME/identity-generator` (or `~/.local/share/identity-generator`) on Linux. Nothing here is committed to git. If the tool finds a file in the old location and no file in the new one, it moves it across once and says so in the log, so nobody ends up with two diverging histories.
 
-Exports go somewhere different on purpose: `identities.csv`, `identities.jsonl`, `identity.schema.json` and the individual JSON files are written to the current working directory, since they are the output you asked for right now and belong where you are standing.
+Exports go somewhere different on purpose: `identities.csv`, `identities.jsonl`, `identities.db`, `identities.parquet`, `identity.schema.json` and the individual JSON files are written to the current working directory, since they are the output you asked for right now and belong where you are standing.
 
     python -X utf8 main.py --verbose --list-locales > locales.txt
 
@@ -486,7 +486,7 @@ The tool is intentionally simple, and two design trade-offs are worth being expl
 
 Synchronous I/O in the main thread. The email creation and inbox-read steps call the provider APIs synchronously, so the terminal blocks while the request is in flight. The impact is bounded: the provider chain falls back on failure, per-provider usage counters skip a provider before it rejects the request, --delay throttles script loops, and --email-offline skips the network entirely. An asynchronous redesign would let the CLI stay responsive, but it would complicate the codebase for little practical gain at this scale.
 
-JSON-file persistence. History and usage data are stored as plain JSON files (history.json, email_usage.json) and exports are CSV or JSON. This is adequate for personal use and low-volume seeding. Projects that need to store or query tens of thousands of identities should migrate to a portable database such as SQLite.
+JSON-file persistence. History, usage data and API keys are stored as plain JSON files (history.json, email_usage.json, email_keys.json), and exports are written as JSON, CSV, JSONL, SQLite or Parquet. This is adequate for personal use and low-volume seeding. Projects that need to store or query tens of thousands of identities should read the exported identities.db or identities.parquet, or migrate the history file itself to SQLite, because history.json is still rewritten in full on every append.
 
 ## Possible extensions
 
@@ -506,7 +506,7 @@ Replace the plain-text clipboard format with a structured template that the user
 
 Make email and inbox operations asynchronous so the CLI stays responsive while provider requests are in flight (see Known limitations).
 
-Replace the JSON history file with a portable database such as SQLite for high-volume use (see Known limitations).
+Replace the JSON history file with a portable database such as SQLite for high-volume use (see Known limitations). The export already writes identities.db, but the history file itself is still plain JSON.
 
 Refetch the street datasets with a country-polygon (area) Overpass query instead of grid cells, which would eliminate the residual cross-border street names documented in Data sources.
 

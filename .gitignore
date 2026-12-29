@@ -6,8 +6,13 @@ email_usage.json.lock
 *_identity.json
 identities.csv
 identities.jsonl
+identities.db
+identities.db.tmp-*
+identities.parquet
+identities.parquet.tmp-*
 identity.schema.json
 identity-generator.log
+*.corrupt.*.bak
 
 # User configuration — commit domains.example.json and email_keys.example.json instead
 domains.json
