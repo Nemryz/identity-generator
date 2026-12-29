@@ -3,7 +3,7 @@
 [![CI](https://github.com/Nemryz/identity-generator/actions/workflows/ci.yml/badge.svg)](https://github.com/Nemryz/identity-generator/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-563%20passed-brightgreen.svg)](tests)
+[![Tests](https://img.shields.io/badge/tests-567%20passed-brightgreen.svg)](tests)
 
 A command-line tool that produces complete, self-consistent synthetic identities. Every field in a generated profile (name, address, phone, postcode) belongs to the same country and language, so the data reads as coherent rather than a random mix of regional formats. Profiles are saved to a local history file and can be exported as JSON or CSV, or copied to the clipboard.
 
@@ -136,6 +136,10 @@ Print the JSON Schema of an identity (for validating exported data or generating
     python -X utf8 main.py --schema
 
 Combined with --json the schema is also written to identity.schema.json. The schema is the machine-readable contract of the output: every field with its type, nullability (national_id is null for locales without an official document) and the guarantees of the generated password. The test suite validates real identities against it, so the schema cannot drift from the code.
+
+Print a machine-readable description of the whole CLI for agents and scripts (options with choices and defaults, supported locales with their capabilities, identity fields, export fields and the JSON Schema) and exit:
+
+    python -X utf8 main.py --describe
 
 Wait N seconds after generating (throttle for script loops):
 
@@ -326,7 +330,7 @@ Writes take an exclusive lock file created with O_EXCL, which the operating syst
 
 ## Testing
 
-The project ships a fully automated test suite written with pytest, whose default run collects 563 tests across 18 modules plus a separate network suite of 3 tests that only runs when you ask for it, and every number below is exactly what pytest reports when it collects the file:
+The project ships a fully automated test suite written with pytest, whose default run collects 567 tests across 18 modules plus a separate network suite of 3 tests that only runs when you ask for it, and every number below is exactly what pytest reports when it collects the file:
 
     tests/test_generator.py   96 tests   identity fields, names, passwords, locale capabilities
     tests/test_datasets.py    66 tests   address dataset schema and quality
@@ -337,7 +341,7 @@ The project ships a fully automated test suite written with pytest, whose defaul
     tests/test_email_api.py   67 tests   provider chain, rate limits, tokens and API keys
     tests/test_email_resilience.py  8 tests   provider failures, rate limits and corrupted state
     tests/test_history.py     23 tests   persistence, locking, concurrency
-    tests/test_main.py        46 tests   command-line flags, seeded reproducibility, table output
+    tests/test_main.py        48 tests   command-line flags, seeded reproducibility, table output
     tests/test_exporter.py    19 tests   JSON, CSV, JSONL, SQLite, schema and clipboard exports
     tests/test_export_sqlite.py  10 tests   the SQLite export itself, queried back with real SQL
     tests/test_export_parquet.py  12 tests   the Parquet export itself, read back through pyarrow
@@ -345,7 +349,7 @@ The project ships a fully automated test suite written with pytest, whose defaul
     tests/test_schema.py      41 tests   the JSON Schema contract and its drift guards
     tests/test_paths.py        6 tests   user data dir resolution, env overrides, legacy migration
     tests/test_applog.py       3 tests   shared logger wiring and idempotency
-    tests/test_repo_integrity.py 43 tests   the repo itself: compilation, dependencies, packaging metadata, README claims
+    tests/test_repo_integrity.py 45 tests   the repo itself: compilation, dependencies, packaging metadata, README claims
     tests/test_network.py      3 tests   real provider contracts against tempmail.lol, mail.tm and guerrillamail, excluded from the default runs (see The network suite)
 
 Run the whole suite with:
@@ -407,6 +411,10 @@ identity_generator/applog.py
 identity_generator/generator.py
 
     Contains the generate_identity function, which creates a Faker instance for the chosen locale and uses it to produce every regional field. Helper functions handle gendered first names, ASCII-safe username construction, syllable-based nickname derivation, safe calls to Faker providers that may not exist for every locale, and NIST-aligned password generation (16 characters, guaranteed character classes, no ambiguous glyphs) via the operating system secure random source, which the seeded random module replaces when a seed is active.
+
+identity_generator/describe.py
+
+    Assembles the machine-readable contract of the CLI printed by --describe, one JSON document holding every option with its choices and defaults, the supported locales with their capabilities, the identity and export field lists and the JSON Schema. It is built from the live parser, generator, exporter and schema objects, so the description cannot drift from what the CLI actually accepts, and agents or scripts can discover the tool without parsing --help or reading the source.
 
 identity_generator/email_api.py
 

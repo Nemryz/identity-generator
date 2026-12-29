@@ -446,6 +446,40 @@ def test_schema_flag_documents_the_nullable_fields(cli):
         assert payload["properties"][field]["type"] == ["string", "null"]
 
 
+# --- --describe: machine-readable discovery for agents -------------------------------
+
+
+def test_describe_flag_prints_a_machine_readable_contract(cli):
+    # I check the describe payload carries every discovery surface an agent needs: the option list, the locale capabilities, the identity and export fields and the schema itself.
+    from identity_generator import exporter
+
+    result = cli("--describe")
+    assert result.returncode == 0
+    payload = json.loads(result.stdout)
+    assert payload["name"] == "identity-generator"
+    flags = [flag for option in payload["options"] for flag in option["flags"]]
+    assert "--locale" in flags
+    assert "--describe" in flags
+    locale_names = [entry["locale"] for entry in payload["locales"]]
+    assert "es_ES" in locale_names
+    es_es = next(
+        entry for entry in payload["locales"] if entry["locale"] == "es_ES"
+    )
+    assert es_es["country"] == "Espana"
+    assert es_es["cities"] > 0
+    assert payload["export_fields"] == list(exporter.EXPORT_FIELDS)
+    assert "national_id" in payload["fields"]
+    assert "properties" in payload["schema"]
+
+
+def test_describe_flag_exits_without_generating(cli, monkeypatch):
+    # I poison generate_identity, so reaching the generator would fail the test instead of the exit code hiding it.
+    _poison_generate(monkeypatch)
+    result = cli("--describe")
+    assert result.returncode == 0
+    assert "Generating identity" not in result.stdout
+
+
 # --- --list-locales (A4) -------------------------------------------------------------
 
 

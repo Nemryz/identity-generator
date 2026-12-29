@@ -1,12 +1,13 @@
 # main.py I am the entry point for the identity-generator command-line tool: I parse the arguments, hand the real work over to the generator, history and exporter modules, and print a colour-coded profile to the terminal, where the colours come from colorama so they work on Windows without extra configuration. Run with: python -X utf8 main.py [options]
 
 import argparse
+import json
 import sys
 import time
 
 from colorama import Fore, Style, init
 
-from identity_generator import dataset_check, email_api, exporter
+from identity_generator import dataset_check, describe, email_api, exporter
 from identity_generator import history as hist
 from identity_generator.applog import setup_logging
 from identity_generator.generator import (
@@ -448,6 +449,15 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--describe",
+        action="store_true",
+        help=(
+            "Print a machine-readable JSON description of the CLI (options, "
+            "locales with capabilities, identity fields, export fields and "
+            "the JSON Schema) and exit. Intended for agents and scripts."
+        ),
+    )
+    parser.add_argument(
         "--verbose",
         action="store_true",
         help="Write debug details to the log file and stderr.",
@@ -492,6 +502,16 @@ def main() -> None:
         if args.export_json:
             path = exporter.to_schema_file()
             print(f"Schema written to: {path}", file=sys.stderr)
+        sys.exit(0)
+
+    if args.describe:
+        print(
+            json.dumps(
+                describe.build_description(parser),
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
         sys.exit(0)
 
     if args.history:

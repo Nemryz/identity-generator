@@ -14,6 +14,7 @@ SOURCE_FILES = [
     "identity_generator/__init__.py",
     "identity_generator/applog.py",
     "identity_generator/dataset_check.py",
+    "identity_generator/describe.py",
     "identity_generator/email_api.py",
     "identity_generator/exporter.py",
     "identity_generator/generator.py",
@@ -48,6 +49,7 @@ NEWER_THAN_MINIMUM_STDLIB = {"tomllib": "3.11"}
 # therefore never belong in a requirements file.
 LOCAL_MODULES = {
     "applog",
+    "describe",
     "email_api",
     "exporter",
     "generator",

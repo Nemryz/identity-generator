@@ -16,6 +16,7 @@ The version lives in `pyproject.toml`. This project does not use git tags, so a 
 - The `--email-provider` flag (auto, custom, tempmail, mailtm, guerrilla, offline), which pins one provider for a run instead of walking the chain, falls back to an offline address with a warning when the chosen provider fails, wins over `--email-offline` as the more specific instruction, and reports a friendly error when `custom` has no catch-all domain configured.
 - The `--no-history` flag, which skips appending the generated identities to history.json so seeding batches and throwaway runs never grow the history file.
 - Generation constraints through `--gender male|female`, `--min-age N` and `--max-age N`, which pin the gendered first name and the inclusive age window of the birth date (defaults remain a random gender and ages 18 to 60). The same options are keyword arguments of generate_identity().
+- The `--describe` flag, which prints one JSON document with every option (choices and defaults included), the supported locales with their capabilities, the identity and export field lists and the JSON Schema, so agents and scripts can discover the CLI without parsing --help.
 - Gradual mypy strictness (`disallow_untyped_defs`, `warn_return_any`, `strict_equality` and friends) configured in pyproject.toml, with the whole package now annotated.
 - Pre-commit hooks that mirror the CI lint exactly (file hygiene, ruff-check, flake8 with the same arguments, mypy through a local hook).
 - Gitleaks secret scanning over the full git history on every push and pull request.
